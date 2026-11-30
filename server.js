@@ -302,6 +302,7 @@ const rooftopConductionRoutes = require('./routes/rooftopConduction');
 const relatoriosRoutes = require('./routes/relatorios')(pool);
 const publicImagesRoutes = require('./routes/publicImages');
 const whatsappAdminRoutes = require('./routes/whatsappAdmin');
+const birthdayCampaignsAdminRoutes = require('./routes/birthdayCampaignsAdmin');
 const conversationMetricsRoutes = require('./routes/conversationMetrics');
 const establishmentFaqsAdminRoutes = require('./routes/establishmentFaqsAdmin');
 const aiAssistantSettingsAdminRoutes = require('./routes/aiAssistantSettingsAdmin');
@@ -364,6 +365,7 @@ app.use('/api/gift-rules', giftRulesRouter);
 app.use('/api/admin', guestListsAdminRoutes(pool, checkAndAwardGifts));
 // Central WhatsApp (inbox + envio manual) — autenticado
 app.use('/api/admin/whatsapp', whatsappAdminRoutes(pool, app));
+app.use('/api/admin/whatsapp/birthday', birthdayCampaignsAdminRoutes(pool));
 app.use('/api/admin/conversation-metrics', conversationMetricsRoutes(pool));
 app.use('/api/admin', establishmentFaqsAdminRoutes(pool));
 app.use('/api/admin', aiAssistantSettingsAdminRoutes(pool, app));
@@ -594,9 +596,11 @@ const { startConversationCommercialScheduler } = require('./workers/conversation
 const { startQueueWorkers } = require('./workers/queueWorkers');
 const { startWhatsappMaintenanceScheduler } = require('./workers/whatsappMaintenanceScheduler');
 const { startBiJustinoCollector } = require('./workers/biJustinoCollector');
+const { startBirthdayMonthlyWorker } = require('./workers/birthdayMonthlyWorker');
 setImmediate(() => {
   startConversationCommercialScheduler(pool, app);
   startQueueWorkers(pool, app);
   startWhatsappMaintenanceScheduler(pool, app);
   startBiJustinoCollector(pool);
+  startBirthdayMonthlyWorker(pool);
 });

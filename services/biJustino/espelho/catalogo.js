@@ -51,6 +51,8 @@ function fixas() {
     { chave: 'get99Food', action: 'get99Food', ritmo: 'lento' },
     // O painel do Renato pede 150 dias (maior período do seletor da aba Delivery).
     { chave: 'getZigDelivery', action: 'getZigDelivery', payload: { days: 150 }, ritmo: 'lento' },
+    // Clientes Zig (aniversário / campanhas) — ritmo lento; sync sob demanda no admin.
+    { chave: 'getZigClientes', action: 'getZigClientes', ritmo: 'lento' },
     // Faturamento / Zig / DRE
     { chave: 'getDreBase', action: 'getDreBase', ritmo: 'lento' },
     { chave: 'getDreFaturamentoHistorico', action: 'getDreFaturamentoHistorico', ritmo: 'lento' },

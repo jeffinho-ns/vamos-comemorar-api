@@ -19,6 +19,15 @@ const SOURCES = [
     coletavel: true,
   },
   {
+    id: 'clientes_zig_aniversario',
+    label: 'Clientes Zig (nome, telefone, aniversário) para campanhas',
+    kind: 'apps_script',
+    action: 'getZigClientes',
+    env: APPS_SCRIPT_ENV,
+    coletavel: true,
+    nota: 'Depende da aba ZigClientes no Apps Script + robô/exportação da Zig.',
+  },
+  {
     id: 'dre_sharepoint',
     label: 'DRE no SharePoint',
     kind: 'microsoft',

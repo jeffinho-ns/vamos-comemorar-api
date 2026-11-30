@@ -84,6 +84,7 @@ const CHAVES_POR_PAGINA = {
     'getBandRanking',
     'getBudgetAtracoesBase',
     'getZigDelivery',
+    'getZigClientes',
     'get99Food',
     'getDreFaturamentoHistorico',
     'getZigRevenue',

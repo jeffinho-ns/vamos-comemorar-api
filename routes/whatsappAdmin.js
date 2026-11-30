@@ -27,6 +27,7 @@ const {
   isWithinSessionWindow,
   closedWindowMessage,
 } = require('../services/campaignDeliveryService');
+const { withCampaignLine } = require('../services/campaigns/campaignLineContext');
 const stateManager = require('../services/stateManager/stateManager');
 const { processStuckConversationBatch } = require('../services/recoveryEngine/stuckConversationResolver');
 const { processInboundTurn } = require('../services/conversationEngine/processInboundTurn');
@@ -1626,7 +1627,9 @@ module.exports = (pool, app) => {
         return res.status(400).json({ message: contentCheck.message });
       }
 
-      const delivery = await deliverCampaignToContact(pool, campaign, contact);
+      const delivery = await withCampaignLine(pool, campaign, () =>
+        deliverCampaignToContact(pool, campaign, contact)
+      );
       const saved = await persistCampaignOutbound(pool, {
         waId: contact.wa_id,
         contactName: contact.contact_name,
@@ -1672,7 +1675,7 @@ module.exports = (pool, app) => {
       return res.status(400).json({ message: 'id da campanha inválido' });
     }
     const chunkSize = clampInt(req.body?.chunk_size, 1, 100, 25);
-    const delayMs = clampInt(req.body?.delay_ms, 0, 15000, 400);
+    const delayMs = clampInt(req.body?.delay_ms, 0, 15000, 800);
 
     try {
       const scope = await loadUserScope(req.user);
@@ -1937,7 +1940,9 @@ module.exports = (pool, app) => {
         }
 
         try {
-          const delivery = await deliverCampaignToContact(pool, campaign, contact);
+          const delivery = await withCampaignLine(pool, campaign, () =>
+            deliverCampaignToContact(pool, campaign, contact)
+          );
           await persistCampaignOutbound(pool, {
             waId: contact.wa_id,
             contactName: contact.contact_name,
