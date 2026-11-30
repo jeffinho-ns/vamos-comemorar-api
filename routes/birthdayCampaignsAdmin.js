@@ -15,6 +15,9 @@ const { getWhatsappHighlineOnlyEstablishmentIds } = require('../config/whatsappH
 const { JUSTINO_ESTABLISHMENT_ID } = require('../services/birthday/birthdayContactMapper');
 const { syncZigClientesToContacts } = require('../services/birthday/zigClientesSync');
 const {
+  syncReservasAniversarioToContacts,
+} = require('../services/birthday/reservasAniversarioSync');
+const {
   prepareBirthdayCampaign,
   previewBirthdayAudience,
 } = require('../services/birthday/prepareBirthdayCampaign');
@@ -106,6 +109,32 @@ module.exports = (pool) => {
       console.error('[birthdayCampaigns] sync-zig:', e);
       return res.status(e.statusCode || 500).json({
         message: e.message || 'Erro ao sincronizar aniversariantes da Zig',
+      });
+    }
+  });
+
+  router.post('/sync-reservas', async (req, res) => {
+    try {
+      const scope = await resolveScope(req.user);
+      const establishmentId = Number(req.body?.establishment_id) || JUSTINO_ESTABLISHMENT_ID;
+      if (!canAccessEstablishment(scope, establishmentId)) {
+        return res.status(403).json({ message: 'Acesso negado para este estabelecimento' });
+      }
+      if (establishmentId !== JUSTINO_ESTABLISHMENT_ID) {
+        return res.status(400).json({
+          message: 'Sync de reservas liberado só para o Seu Justino nesta fase.',
+        });
+      }
+
+      const result = await syncReservasAniversarioToContacts(pool, {
+        establishmentId,
+        month: req.body?.month,
+      });
+      return res.json(result);
+    } catch (e) {
+      console.error('[birthdayCampaigns] sync-reservas:', e);
+      return res.status(e.statusCode || 500).json({
+        message: e.message || 'Erro ao sincronizar aniversariantes das reservas',
       });
     }
   });

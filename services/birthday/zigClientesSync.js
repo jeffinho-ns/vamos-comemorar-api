@@ -11,11 +11,18 @@ const SNAPSHOT_SOURCE = 'planilha:getZigClientes';
 const SNAPSHOT_ACTION = 'getZigClientes';
 
 async function resolveOrganizationId(pool, establishmentId) {
+  const placeId = Number(establishmentId);
+  if (!Number.isFinite(placeId) || placeId <= 0) return null;
   const r = await pool.query(
-    `SELECT organization_id FROM places WHERE id = $1 LIMIT 1`,
-    [establishmentId]
+    `SELECT organization_id
+       FROM meu_backup_db.establishments
+      WHERE legacy_place_id = $1 OR legacy_bar_id = $1
+      ORDER BY CASE WHEN legacy_place_id = $1 THEN 0 ELSE 1 END
+      LIMIT 1`,
+    [placeId]
   );
-  return r.rows[0]?.organization_id || null;
+  const org = Number(r.rows[0]?.organization_id);
+  return Number.isFinite(org) && org > 0 ? org : null;
 }
 
 /**
