@@ -22,6 +22,7 @@ const {
   guestAreaPromptForClient: rooftopGuestAreaPrompt,
 } = require('./reservaRooftopReservationAreas');
 const { parseOrdinalAreaChoice } = require('./funnelAntiLoop');
+const { looksLikeHousePhotoAsk } = require('../flyer/flyerAssetCatalog');
 const {
   looksLikeCorporateEvent,
   isCorporateEventState,
@@ -1035,25 +1036,33 @@ function parseReservationFieldsFromUserText(userText, workingState = {}, message
     patch.pending_reservation_date_label = null;
   }
 
+  // Pedido de foto/imagem ("tem foto do lounge?") não escolhe a área automaticamente,
+  // salvo se o cliente também declarar escolha explícita ("pode ser no lounge, manda foto").
+  const photoOnlyAsk =
+    looksLikeHousePhotoAsk(text) &&
+    !/\b(quero|prefiro|pode ser|vai ser|escolho|fecho|reserva no|reservar no|reserva na|reservar na)\b/i.test(
+      text
+    );
+
   // Sempre atualiza quando a fala resolve uma subárea — permite trocar de área no meio do funil.
   const justinoHouse = Number(workingState.establishment_id) === 1;
-  const justinoSubarea = justinoHouse ? resolveJustinoSubarea(text) : null;
+  const justinoSubarea = justinoHouse && !photoOnlyAsk ? resolveJustinoSubarea(text) : null;
   if (justinoSubarea) {
     Object.assign(patch, applyJustinoZonePatch(justinoSubarea.zone));
     if (justinoSubarea.key) patch.justino_subarea_key = justinoSubarea.key;
-  } else if (Number(workingState.establishment_id) === 8) {
+  } else if (Number(workingState.establishment_id) === 8 && !photoOnlyAsk) {
     const pracinhaArea = resolvePracinhaGuestArea(text);
     if (pracinhaArea) {
       patch.area_preferida = pracinhaArea.label;
       patch.area_label = pracinhaArea.label;
     }
-  } else if (Number(workingState.establishment_id) === 9) {
+  } else if (Number(workingState.establishment_id) === 9 && !photoOnlyAsk) {
     const rooftopZone = resolveReservaRooftopGuestZone(text);
     if (rooftopZone) {
       patch.area_preferida = rooftopZone.label;
       patch.area_label = rooftopZone.label;
     }
-  } else if (justinoHouse) {
+  } else if (justinoHouse && !photoOnlyAsk) {
     const justinoZone = resolveJustinoGuestZone(text);
     if (justinoZone) Object.assign(patch, applyJustinoZonePatch(justinoZone));
   }

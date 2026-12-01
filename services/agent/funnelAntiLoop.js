@@ -21,6 +21,44 @@ function lastAssistantText(messageHistory = []) {
   return String(last?.content || '').trim();
 }
 
+function classifyFunnelQuestionSlot(text) {
+  const t = fold(text);
+  if (!t) return '';
+  if (
+    (t.includes('coberta') && t.includes('descoberta')) ||
+    (t.includes('balcao') && t.includes('praca')) ||
+    (t.includes('interna') && t.includes('externa')) ||
+    (t.includes('deck') && t.includes('bar central')) ||
+    t.includes('qual area') ||
+    t.includes('prefere a area') ||
+    t.includes('prefere area')
+  ) {
+    return 'area';
+  }
+  const asksEmail = /\be ?mail\b/.test(t);
+  const asksBirth = /\bnascimento\b|\bnasceu\b|\bmaior de 18\b|\b18\b.*\bnasc/.test(t);
+  const asksName = /\bnome completo\b|\bseu nome\b|\bqual o seu nome\b/.test(t);
+  if (asksEmail && asksBirth) return 'identity_email_birth';
+  if (asksName && asksEmail) return 'identity_bundle';
+  if (asksEmail) return 'client_email';
+  if (asksBirth) return 'data_nascimento';
+  if (asksName) return 'client_name';
+
+  const asksTime = /\bhorario\b|\bque horas\b|\bqual hora\b/.test(t);
+  const asksParty = /\bquantas pessoas\b|\bnumero de pessoas\b/.test(t);
+  const asksDate = /\bpra quando\b|\bqual data\b|\bque dia\b|\bso confirmando e para\b/.test(t);
+  if (asksTime && asksParty) return 'time_party';
+  if (asksDate && asksTime) return 'date_time';
+  if (asksTime) return 'reservation_time';
+  if (asksParty) return 'quantidade_convidados';
+  if (asksDate) return 'reservation_date';
+
+  if (/\bdata especial\b|\btipo aniversario\b|\be aniversario\b|\bocasiao\b/.test(t)) {
+    return 'occasion';
+  }
+  return '';
+}
+
 function sameFunnelQuestion(nextQuestion, lastAssistant) {
   const next = fold(nextQuestion);
   const prev = fold(lastAssistant);
@@ -28,20 +66,13 @@ function sameFunnelQuestion(nextQuestion, lastAssistant) {
   if (next === prev) return true;
   const probe = next.slice(0, Math.min(42, next.length));
   if (probe.length >= 18 && prev.includes(probe)) return true;
-  // Mesma pergunta de área com wording levemente diferente.
-  const areaCue =
-    (next.includes('coberta') && next.includes('descoberta')) ||
-    (next.includes('balcao') && next.includes('praca')) ||
-    (next.includes('interna') && next.includes('externa')) ||
-    (next.includes('deck') && next.includes('bar central'));
-  if (!areaCue) return false;
-  return (
-    (prev.includes('coberta') && prev.includes('descoberta')) ||
-    (prev.includes('balcao') && prev.includes('praca')) ||
-    (prev.includes('interna') && prev.includes('externa')) ||
-    (prev.includes('deck') && prev.includes('bar central')) ||
-    prev.includes('qual area')
-  );
+
+  const nextSlot = classifyFunnelQuestionSlot(nextQuestion);
+  const prevSlot = classifyFunnelQuestionSlot(lastAssistant);
+  if (nextSlot && prevSlot && nextSlot === prevSlot) {
+    return true;
+  }
+  return false;
 }
 
 function countRecentSameQuestion(messageHistory = [], question) {
@@ -155,6 +186,31 @@ function parseOrdinalAreaChoice(userText, workingState = {}, messageHistory = []
   return { ...patch, pending_justino_zone: false };
 }
 
+function buildHelpfulReformulation(slot) {
+  switch (slot) {
+    case 'area':
+      return 'Me diz rapidinho qual espaço você prefere (por exemplo, área coberta ou descoberta) que eu já sigo com a sua reserva.';
+    case 'reservation_time':
+      return 'Me manda só o horário de chegada (tipo 19h ou 20h) pra eu conferir a mesa pra você.';
+    case 'quantidade_convidados':
+      return 'Me fala só o total aproximado de pessoas que vão com você pra eu ajustar as mesas.';
+    case 'time_party':
+      return 'Me passa só o horário e quantas pessoas vão (ex.: 19h, 8 pessoas) que eu já avanço aqui.';
+    case 'client_email':
+      return 'Falta só o seu e-mail (ex.: nome@gmail.com) pra eu finalizar a reserva no sistema.';
+    case 'data_nascimento':
+      return 'Pra liberar a reserva (+18), me manda sua data de nascimento completa com dia, mês e ano (ex.: 15/08/1995).';
+    case 'identity_email_birth':
+      return 'Pra fechar sua reserva agora, só me manda seu e-mail e sua data de nascimento completa (ex.: 15/08/1995).';
+    case 'identity_bundle':
+      return 'Pra registrar sua reserva, me passa seu nome completo, e-mail e data de nascimento (ex.: 15/08/1995).';
+    case 'client_name':
+      return 'Falta só o seu nome e sobrenome pra eu registrar a reserva no seu nome.';
+    default:
+      return 'Só confirmando o que você mandou agora pra eu seguir — me responde em uma frase curta que eu fecho por aqui.';
+  }
+}
+
 /**
  * Se a próxima pergunta seria a mesma da última, devolve um avanço seguro.
  */
@@ -210,8 +266,7 @@ function breakRepeatedFunnelQuestion({
   }
 
   return {
-    replyText:
-      'Só confirmando o que você mandou agora pra eu seguir — me responde em uma frase curta que eu fecho por aqui.',
+    replyText: buildHelpfulReformulation(classifyFunnelQuestionSlot(nextQuestion)),
     workingState: nextState,
     brokeLoop: true,
   };
@@ -219,6 +274,7 @@ function breakRepeatedFunnelQuestion({
 
 module.exports = {
   fold,
+  classifyFunnelQuestionSlot,
   sameFunnelQuestion,
   countRecentSameQuestion,
   parseOrdinalAreaChoice,

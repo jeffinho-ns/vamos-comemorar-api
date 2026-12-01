@@ -125,6 +125,56 @@ async function sendText(to, text, options = {}) {
   throw lastError || new Error('Falha ao enviar via Wame.');
 }
 
+async function postImage(server, key, recipient, url, caption) {
+  const payload = {
+    to: recipient,
+    url: String(url).trim(),
+    caption: String(caption || '').trim(),
+    provider: 'whatsapp',
+  };
+  const endpoint = `${server}/${encodeURIComponent(key)}/message/image`;
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (response.ok) return body;
+  const detail = typeof body === 'object' ? JSON.stringify(body) : String(body || '');
+  const err = new Error(`Falha ao enviar imagem via Wame: ${response.status} ${detail}`);
+  err.status = response.status;
+  throw err;
+}
+
+async function sendImage(to, { link, url, caption } = {}) {
+  const imageUrl = String(link || url || '').trim();
+  if (!imageUrl) {
+    throw new Error('URL da imagem é obrigatória para envio via Wame.');
+  }
+  if (!isWameConfigured() && !resolveApiKey()) {
+    throw new Error('Wame não configurado (WAME_SERVER_URL / WAME_API_KEY).');
+  }
+  const key = resolveApiKey();
+  if (!key) {
+    throw new Error('Wame não configurado (WAME_SERVER_URL / WAME_API_KEY).');
+  }
+  const recipient = normalizeRecipient(to);
+  let lastError = null;
+
+  for (const server of serverCandidates()) {
+    try {
+      return await postImage(server, key, recipient, imageUrl, caption);
+    } catch (error) {
+      lastError = error;
+      const status = Number(error?.status || 0);
+      if (isRetryableSendError(error) || status === 401 || status === 404) continue;
+      throw error;
+    }
+  }
+
+  throw lastError || new Error('Falha ao enviar imagem via Wame.');
+}
+
 function providerMessageId(result) {
   if (!result || typeof result !== 'object') return null;
   const metaId = result.messages?.[0]?.id;
@@ -259,6 +309,7 @@ async function getOfficialHistorySyncStatus(instanceId) {
 
 module.exports = {
   sendText,
+  sendImage,
   normalizeRecipient,
   providerMessageId,
   instanceIdFromStoredPayload,

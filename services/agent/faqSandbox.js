@@ -13,6 +13,8 @@ const {
   customerFacingFaqText,
   shouldExecuteAsInstruction,
 } = require('./faqAnswerRole');
+const { loadActiveAssets } = require('../flyer/flyerService');
+const { looksLikeHousePhotoAsk, selectAssets, mapArtForSend } = require('../flyer/flyerAssetCatalog');
 const CONFIRM_LATER = /confirmar com a equipe/i;
 
 function formatSandboxDate(isoDate) {
@@ -102,6 +104,30 @@ async function runFaqReadTest(pool, input = {}) {
   // Busca e escolha usam a pergunta crua: o prefixo de data/hora simulada não é assunto.
   const customerText = String(input.message || '').trim();
   const informational = isInformationalFaqTurn(customerText);
+
+  if (!focusTopic && looksLikeHousePhotoAsk(customerText)) {
+    const houseAssets = await loadActiveAssets(pool, establishmentId, 'casa').catch(() => []);
+    if (houseAssets.length) {
+      const picked = selectAssets({
+        assets: houseAssets,
+        kind: 'casa',
+        query: customerText,
+        limit: 3,
+      }).map(mapArtForSend);
+      if (picked.length) {
+        const labels = picked.map((art) => art.title || art.caption || `#${art.id}`).join(', ');
+        return {
+          reply: `Claro! Tô te mandando ${picked.length === 1 ? 'uma foto' : `${picked.length} fotos`} agora. (No WhatsApp envia as imagens: ${labels})`,
+          sources: ['ai_flyers:casa'],
+          readFocus: true,
+          informational: true,
+          usedModel: false,
+          verbatim: false,
+          artsToSend: picked,
+        };
+      }
+    }
+  }
   // Mesmo caminho do WhatsApp com reserva em andamento (o mais restrito).
   const topicHints = detectRelevantFaqTopics(customerText, history, {
     establishmentId,

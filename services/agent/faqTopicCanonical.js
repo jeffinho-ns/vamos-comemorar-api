@@ -367,8 +367,8 @@ function detectFaqTopicsFromUserText(text, options = {}) {
     topics.push('valores_entrada');
   }
   if (looksLikeMusicStyleQuestion(text) || /\b(quem (e|é) o dj|dj na|dj no)\b/.test(normalized)) {
+    topics.push('musica');
     topics.push('evento');
-    topics.push('dias_horarios_funcionamento');
   }
   if (looksLikeOperatingHoursQuestion(text)) {
     topics.push('dias_horarios_funcionamento');

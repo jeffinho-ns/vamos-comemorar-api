@@ -7,6 +7,7 @@ const {
 } = require('./agentMemoryService');
 const {
   isInformationalFaqTurn,
+  looksLikeCustomerQuestion,
   looksLikeReservationPushOnly,
   looksLikeEventProgramQuestion,
   looksLikeEventTicketQuestion,
@@ -42,7 +43,12 @@ const {
 } = require('./responsesToolClient');
 const { looksLikeFreshReservationStart } = require('../conversationEngine/helpers');
 const { loadActiveAssets } = require('../flyer/flyerService');
-const { buildPromptBlock: buildFlyerPromptBlock, collectArtsFromToolTrace } = require('../flyer/flyerAssetCatalog');
+const {
+  buildPromptBlock: buildFlyerPromptBlock,
+  collectArtsFromToolTrace,
+  looksLikeHousePhotoAsk,
+} = require('../flyer/flyerAssetCatalog');
+const { tryHousePhotoReply } = require('./housePhotoFastPath');
 const {
   loadActiveSettings: loadActiveAssistantSettings,
   loadExternalLinksBlock,
@@ -122,9 +128,22 @@ function looksLikeBookingDataTurn(text) {
   return hasParty && (hasTime || hasDate);
 }
 
+const FUNNEL_ADVANCE_KEYS = [
+  'reservation_time',
+  'quantidade_convidados',
+  'area_label',
+  'area_preferida',
+  'client_name',
+  'client_email',
+  'data_nascimento',
+  'event_type',
+  'occasion_declined',
+];
+
 async function maybeReplyFromFunnelData({
   pool,
   workingState,
+  previousWorkingState = {},
   context,
   runtimeContext,
   userText,
@@ -134,22 +153,23 @@ async function maybeReplyFromFunnelData({
 }) {
   if (informationalOnly) return null;
   if (
+    looksLikeHousePhotoAsk(userText) ||
+    looksLikeCustomerQuestion(userText) ||
+    shouldPrioritizeFaqForCurrentTurn(userText)
+  ) {
+    return null;
+  }
+  if (
     isCorporateEventState(workingState) &&
     (shouldAskCorporateMode(workingState) || shouldCollectCorporatePackage(workingState))
   ) {
     return null;
   }
-  const advanced = Boolean(
-    textFieldPatch?.reservation_time ||
-    textFieldPatch?.quantidade_convidados ||
-    textFieldPatch?.area_label ||
-    textFieldPatch?.area_preferida ||
-    textFieldPatch?.client_name ||
-    textFieldPatch?.client_email ||
-    textFieldPatch?.data_nascimento ||
-    textFieldPatch?.event_type ||
-    textFieldPatch?.occasion_declined
-  );
+  const advanced = FUNNEL_ADVANCE_KEYS.some((key) => {
+    const nextVal = textFieldPatch?.[key];
+    if (nextVal == null || nextVal === '') return false;
+    return String(nextVal) !== String(previousWorkingState?.[key] ?? '');
+  });
   if (!advanced) return null;
   if (!isReservationFunnelInProgress(workingState, messageHistory)) return null;
   if (reservationFunnelIsComplete(workingState) && !shouldAskOccasion(workingState)) return null;
@@ -205,17 +225,17 @@ async function maybeReplyFromFunnelData({
   const combined = [lead, question].filter(Boolean).join(' ');
   const anti = breakRepeatedFunnelQuestion({
     nextQuestion: combined,
-    messageHistory: [],
+    messageHistory,
     workingState: state,
     buildNextQuestion: buildNextFieldQuestion,
   });
-  // Sem histórico aqui: só devolve a pergunta normal (anti-loop age nos caminhos com messageHistory).
   return {
     replyText: anti.replyText || combined,
-    workingState: state,
+    workingState: anti.workingState || state,
     toolTrace,
     preReservationResult: null,
     guestListLink: null,
+    handoffToEvents: Boolean(anti.handoff),
   };
 }
 
@@ -1780,9 +1800,26 @@ async function runAgentTurn({
     !textFieldPatch.area_label &&
     !looksLikeIdentityPayload(userText);
 
+  const housePhotoReply = await tryHousePhotoReply({
+    pool,
+    establishmentId: context.lockedEstablishmentId || workingState.establishment_id,
+    userText,
+    workingState,
+    messageHistory,
+    funnelActive,
+    buildNextQuestion: buildNextFieldQuestion,
+  }).catch((error) => {
+    console.warn('[agentService] housePhotoFastPath falhou:', error.message);
+    return null;
+  });
+  if (housePhotoReply?.replyText) {
+    return housePhotoReply;
+  }
+
   const funnelDataReply = await maybeReplyFromFunnelData({
     pool,
     workingState,
+    previousWorkingState: memory.workingState || {},
     context,
     runtimeContext,
     userText,

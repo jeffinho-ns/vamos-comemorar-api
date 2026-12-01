@@ -217,6 +217,13 @@ async function sendImage(to, { mediaId, link, caption } = {}) {
     image.caption = String(caption).trim();
   }
 
+  const { isWameRequestActive } = require('./wame/wameContext');
+  const { isWameOutboundEnabled } = require('./wame/wameConfig');
+  if ((isWameRequestActive() || isWameOutboundEnabled()) && link) {
+    const { sendImage: sendWameImage } = require('./wame/wameService');
+    return sendWameImage(to, { link, caption: image.caption || '' });
+  }
+
   const line = outboundLineFor(to);
   return postGraphMessage(
     {
