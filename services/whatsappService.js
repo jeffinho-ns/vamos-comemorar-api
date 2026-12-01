@@ -124,6 +124,21 @@ function outboundLineFor(to) {
   };
 }
 
+/**
+ * Wame só quando o turno veio da Wame, ou quando o provider global é Wame
+ * e esta casa ainda não tem linha Meta no contexto.
+ * Linha Meta ativa (Cloud API / Embedded Signup) ganha do flag global,
+ * para migrar uma casa sem derrubar as outras.
+ */
+function shouldSendViaWame() {
+  const { isWameRequestActive } = require('./wame/wameContext');
+  if (isWameRequestActive()) return true;
+  const { currentWhatsappLine } = require('./whatsapp/whatsappLineContext');
+  if (currentWhatsappLine()?.phoneNumberId) return false;
+  const { isWameOutboundEnabled } = require('./wame/wameConfig');
+  return isWameOutboundEnabled();
+}
+
 async function sendMessage(to, text, options = {}) {
   if (!to || typeof to !== 'string') {
     throw new Error('Parâmetro "to" inválido para envio de mensagem.');
@@ -139,9 +154,7 @@ async function sendMessage(to, text, options = {}) {
     return sendInstagramMessage(to, text);
   }
 
-  const { isWameRequestActive } = require('./wame/wameContext');
-  const { isWameOutboundEnabled } = require('./wame/wameConfig');
-  if (isWameRequestActive() || isWameOutboundEnabled()) {
+  if (shouldSendViaWame()) {
     const { sendText: sendWameText } = require('./wame/wameService');
     return sendWameText(to, text, options);
   }
@@ -217,9 +230,7 @@ async function sendImage(to, { mediaId, link, caption } = {}) {
     image.caption = String(caption).trim();
   }
 
-  const { isWameRequestActive } = require('./wame/wameContext');
-  const { isWameOutboundEnabled } = require('./wame/wameConfig');
-  if ((isWameRequestActive() || isWameOutboundEnabled()) && link) {
+  if (shouldSendViaWame() && link) {
     const { sendImage: sendWameImage } = require('./wame/wameService');
     return sendWameImage(to, { link, caption: image.caption || '' });
   }
@@ -281,6 +292,7 @@ async function downloadMedia(mediaId) {
 module.exports = {
   buildPublicWhatsAppErrorMessage,
   isWhatsAppTransientError,
+  shouldSendViaWame,
   sendMessage,
   sendTemplateMessage,
   sendSticker,

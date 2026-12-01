@@ -15,6 +15,8 @@ const {
   isWameOutboundEnabled,
   getWameServerUrl,
 } = require('../../services/wame/wameConfig');
+const { shouldSendViaWame } = require('../../services/whatsappService');
+const { runWithWhatsappLine } = require('../../services/whatsapp/whatsappLineContext');
 
 describe('wameService', () => {
   it('normaliza destinatário BR com DDI', () => {
@@ -159,6 +161,26 @@ describe('wameConfig', () => {
     else process.env.WHATSAPP_OUTBOUND_PROVIDER = prevProvider;
     if (prevEnabled == null) delete process.env.WAME_ENABLED;
     else process.env.WAME_ENABLED = prevEnabled;
+  });
+
+  it('linha Meta no contexto vence o provider global Wame', () => {
+    const prevProvider = process.env.WHATSAPP_OUTBOUND_PROVIDER;
+    process.env.WHATSAPP_OUTBOUND_PROVIDER = 'wame';
+    try {
+      assert.equal(shouldSendViaWame(), true);
+      const viaMeta = runWithWhatsappLine(
+        { phoneNumberId: '123456789012345', accessToken: 'token' },
+        () => shouldSendViaWame()
+      );
+      assert.equal(viaMeta, false);
+      const viaWameTurn = runWithWame({ enabled: true, instanceId: 'justinoKey' }, () =>
+        shouldSendViaWame()
+      );
+      assert.equal(viaWameTurn, true);
+    } finally {
+      if (prevProvider == null) delete process.env.WHATSAPP_OUTBOUND_PROVIDER;
+      else process.env.WHATSAPP_OUTBOUND_PROVIDER = prevProvider;
+    }
   });
 
   it('configured exige key', () => {

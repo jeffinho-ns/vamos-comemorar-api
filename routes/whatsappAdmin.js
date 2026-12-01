@@ -883,7 +883,9 @@ module.exports = (pool, app) => {
           establishmentId: conv.establishment_id,
         });
         const instanceId = wameSend.instanceId;
-        sentViaWame = isWameOutboundEnabled() || Boolean(instanceId);
+        // Casa já na Cloud API (linha Meta) responde pelo Graph, mesmo com
+        // WHATSAPP_OUTBOUND_PROVIDER=wame nas outras casas.
+        sentViaWame = !lineContext?.phoneNumberId && (isWameOutboundEnabled() || Boolean(instanceId));
         sendResult = await runWithWame(
           {
             enabled: sentViaWame,
