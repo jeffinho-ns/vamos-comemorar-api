@@ -90,3 +90,34 @@ test('queryWithRlsContext combina BEGIN + set_config em um round-trip e faz COMM
   assert.equal(executed[2].sql, 'COMMIT');
   assert.equal(executed[3].released, true);
 });
+
+test('listConversations usa CTE candidate_convs e countConversationsByEstablishment faz cache por pool', async () => {
+  const inbox = require('../../services/whatsappInboxRepository');
+  const calls = [];
+  const pool = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.includes('GROUP BY c.establishment_id')) {
+        return { rows: [{ establishment_id: 1, total: 10 }, { establishment_id: null, total: 2 }] };
+      }
+      return { rows: [{ id: 1, wa_id: '5511999999999' }] };
+    },
+  };
+
+  const rows = await inbox.listConversations(pool, {
+    limit: 250,
+    userId: 7,
+    establishmentId: 1,
+  });
+  assert.equal(rows.length, 1);
+  assert.match(calls[0].sql, /WITH candidate_convs AS/);
+  assert.deepEqual(calls[0].params, [7, 1, 300, 250]);
+
+  const c1 = await inbox.countConversationsByEstablishment(pool, { allowedEstablishmentIds: [1, 7] });
+  const c2 = await inbox.countConversationsByEstablishment(pool, { allowedEstablishmentIds: [7, 1] });
+  assert.equal(c1.total, 12);
+  assert.equal(c1.unassigned, 2);
+  assert.equal(c2.byEstablishment['1'], 10);
+  // 1 query de listConversations + 1 query de countConversationsByEstablishment (2a veio do cache)
+  assert.equal(calls.length, 2);
+});

@@ -261,9 +261,9 @@ async function carregarDashboard(pool, options = {}) {
 
   let orgKey = 'none';
   try {
-    const { getTenantContext } = require('../tenancy/tenantContext');
-    const ctx = getTenantContext();
-    if (ctx) orgKey = `${ctx.isSuperAdmin ? 'sa' : 'u'}:${ctx.organizationId || 0}`;
+    const { getRequestTenant } = require('../tenancy/requestContext');
+    const ctx = getRequestTenant();
+    if (ctx) orgKey = `${ctx.isAdmin ? 'sa' : 'u'}:${ctx.organizationId || 0}`;
   } catch (_e) {
     // fallback seguro
   }

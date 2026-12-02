@@ -6,6 +6,7 @@ const {
   ensureConversationHouseScope,
   toHouseId,
 } = require('./whatsapp/conversationHouseScope');
+const { getRequestTenant } = require('../tenancy/requestContext');
 
 const CONVERSATION_SELECT = `c.id, c.wa_id, c.contact_name, c.establishment_id, p.name AS establishment_name,
             c.status, c.assigned_user_id, u.name AS assigned_user_name, c.assigned_at,
@@ -835,9 +836,9 @@ async function countConversationsByEstablishment(pool, options = {}) {
         .filter((v) => Number.isFinite(v) && v > 0)
     : null;
 
-  const tenantCtx = getTenantContext();
+  const tenantCtx = getRequestTenant();
   const orgKey = tenantCtx
-    ? `${tenantCtx.isSuperAdmin ? 'sa' : 'u'}:${tenantCtx.organizationId || 0}`
+    ? `${tenantCtx.isAdmin ? 'sa' : 'u'}:${tenantCtx.organizationId || 0}`
     : 'none';
   const cacheKey = `${orgKey}|${allowedEstablishmentIds ? allowedEstablishmentIds.slice().sort((a, b) => a - b).join(',') : 'all'}`;
   const store = pool && typeof pool === 'object' ? getConvCountStore(pool) : null;
