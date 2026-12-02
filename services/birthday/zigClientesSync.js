@@ -8,7 +8,9 @@ const {
 } = require('./birthdayContactMapper');
 
 const SNAPSHOT_SOURCE = 'planilha:getZigClientes';
+const DIRECT_SNAPSHOT_SOURCE = 'zig:direct-ingest';
 const SNAPSHOT_ACTION = 'getZigClientes';
+const MAX_INGEST_ITEMS = 5000;
 
 async function resolveOrganizationId(pool, establishmentId) {
   const placeId = Number(establishmentId);
@@ -69,6 +71,97 @@ async function fetchZigClientesFromAppsScript(env = process.env) {
   return payload;
 }
 
+async function ingestZigClientesItems(pool, rawPayload, options = {}) {
+  const establishmentId = Number(options.establishmentId) || JUSTINO_ESTABLISHMENT_ID;
+  const source = String(options.source || 'robo-zigpay-direct').trim().slice(0, 80) || 'robo-zigpay-direct';
+  const rawList = Array.isArray(rawPayload?.items)
+    ? rawPayload.items
+    : Array.isArray(rawPayload?.rows)
+      ? rawPayload.rows
+      : Array.isArray(rawPayload)
+        ? rawPayload
+        : [];
+
+  if (rawList.length === 0) {
+    const err = new Error('Envie items[] com ao menos 1 cliente da Zig.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (rawList.length > MAX_INGEST_ITEMS) {
+    const err = new Error(`Limite de ${MAX_INGEST_ITEMS} clientes por lote. Envie em blocos menores.`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const { mapped, skipped } = mapZigClientesPayload(rawList, {
+    establishmentId,
+    tags: options.tags,
+  });
+
+  // Deduplica por waId no mesmo lote (prefere registro que tenha birthDate/nome preenchidos)
+  const dedupedByWa = new Map();
+  for (const contact of mapped) {
+    const prev = dedupedByWa.get(contact.waId);
+    if (!prev) {
+      dedupedByWa.set(contact.waId, contact);
+    } else {
+      dedupedByWa.set(contact.waId, {
+        ...prev,
+        contactName: contact.contactName || prev.contactName,
+        clientEmail: contact.clientEmail || prev.clientEmail,
+        birthDate: contact.birthDate || prev.birthDate,
+        tags: [...new Set([...prev.tags, ...contact.tags])],
+      });
+    }
+  }
+  const uniqueContacts = Array.from(dedupedByWa.values());
+
+  let capturedAt = new Date().toISOString();
+  if (options.saveSnapshot !== false) {
+    try {
+      const saved = await saveSnapshot(pool, {
+        source: DIRECT_SNAPSHOT_SOURCE,
+        action: 'ingestZigClientes',
+        payload: {
+          establishment_id: establishmentId,
+          source,
+          count: uniqueContacts.length,
+          received: rawList.length,
+        },
+      });
+      if (saved?.captured_at) capturedAt = saved.captured_at;
+    } catch (snapErr) {
+      console.warn('[zigClientesSync] snapshot direto falhou (seguindo upsert):', snapErr.message);
+    }
+  }
+
+  const orgId = await resolveOrganizationId(pool, establishmentId);
+  let imported = 0;
+  let updated = 0;
+  let withBirthDate = 0;
+
+  for (const contact of uniqueContacts) {
+    if (contact.birthDate) withBirthDate += 1;
+    const row = await upsertZigContact(pool, contact, orgId);
+    if (row?.inserted) imported += 1;
+    else updated += 1;
+  }
+
+  return {
+    ok: true,
+    establishmentId,
+    source,
+    capturedAt,
+    totalReceived: rawList.length,
+    totalMapped: uniqueContacts.length,
+    withBirthDate,
+    imported,
+    updated,
+    skipped: skipped.length,
+    skippedSamples: skipped.slice(0, 10),
+  };
+}
+
 async function syncZigClientesToContacts(pool, options = {}) {
   const establishmentId = Number(options.establishmentId) || JUSTINO_ESTABLISHMENT_ID;
   const refreshFromAppsScript = options.refreshFromAppsScript !== false;
@@ -95,8 +188,22 @@ async function syncZigClientesToContacts(pool, options = {}) {
   if (!payload) {
     const snap = await latestPayload(pool, SNAPSHOT_SOURCE);
     if (!snap?.payload) {
+      const directSnap = await latestPayload(pool, DIRECT_SNAPSHOT_SOURCE).catch(() => null);
+      if (directSnap?.captured_at) {
+        return {
+          ok: true,
+          establishmentId,
+          source: DIRECT_SNAPSHOT_SOURCE,
+          capturedAt: directSnap.captured_at,
+          totalMapped: Number(directSnap.payload?.count || 0),
+          imported: 0,
+          updated: 0,
+          skipped: 0,
+          message: 'Base Zig já sincronizada via envio direto do robô (sem Google Apps Script).',
+        };
+      }
       const error = new Error(
-        'Nenhum snapshot de getZigClientes. Publique a ação no Apps Script e rode o robô/sync.'
+        'Nenhum envio da Zig recebido ainda. Rode o robô de clientes da Zig (envio direto para a API).'
       );
       error.statusCode = 404;
       throw error;
@@ -130,8 +237,11 @@ async function syncZigClientesToContacts(pool, options = {}) {
 
 module.exports = {
   SNAPSHOT_SOURCE,
+  DIRECT_SNAPSHOT_SOURCE,
   SNAPSHOT_ACTION,
+  MAX_INGEST_ITEMS,
   syncZigClientesToContacts,
+  ingestZigClientesItems,
   upsertZigContact,
   fetchZigClientesFromAppsScript,
 };

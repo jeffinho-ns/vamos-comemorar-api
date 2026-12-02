@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const express = require('express');
 const auth = require('../middleware/auth');
 const authorize = require('../middleware/authorize');
@@ -13,7 +14,10 @@ const {
 const { isSaasEnforced, isSaasObserving } = require('../tenancy/featureFlags');
 const { getWhatsappHighlineOnlyEstablishmentIds } = require('../config/whatsappHighlineAccess');
 const { JUSTINO_ESTABLISHMENT_ID } = require('../services/birthday/birthdayContactMapper');
-const { syncZigClientesToContacts } = require('../services/birthday/zigClientesSync');
+const {
+  syncZigClientesToContacts,
+  ingestZigClientesItems,
+} = require('../services/birthday/zigClientesSync');
 const {
   syncReservasAniversarioToContacts,
 } = require('../services/birthday/reservasAniversarioSync');
@@ -23,9 +27,45 @@ const {
 } = require('../services/birthday/prepareBirthdayCampaign');
 const { runMonthlyBirthdayPrepare } = require('../services/campaigns/monthlyBirthdayAuto');
 
+function isValidZigSyncToken(req, env = process.env) {
+  const expected = String(env?.ZIG_SYNC_TOKEN || '').trim();
+  if (expected.length < 16) return false;
+  const headerToken = String(req?.headers?.['x-zig-sync-token'] || '').trim();
+  if (!headerToken) return false;
+  const a = Buffer.from(headerToken, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 module.exports = (pool) => {
   const router = express.Router();
   const allowedRoles = ['admin', 'gerente', 'hostess', 'promoter', 'recepção', 'recepcao', 'atendente'];
+
+  // Ingestão direta do robô da Zig (sem Google Apps Script) via x-zig-sync-token.
+  // Sem token de serviço, cai para o fluxo autenticado JWT admin abaixo.
+  router.post('/ingest-zig', async (req, res, next) => {
+    if (!isValidZigSyncToken(req)) return next();
+    try {
+      const establishmentId = Number(req.body?.establishment_id) || JUSTINO_ESTABLISHMENT_ID;
+      if (!Number.isFinite(establishmentId) || establishmentId <= 0) {
+        return res.status(400).json({ message: 'establishment_id inválido.' });
+      }
+      const result = await ingestZigClientesItems(pool, req.body, {
+        establishmentId,
+        source: req.body?.source || 'robo-zigpay-direct',
+      });
+      console.log(
+        `[birthdayCampaigns] ingest-zig (service token) establishment_id=${establishmentId} mapped=${result.totalMapped} imported=${result.imported} updated=${result.updated} skipped=${result.skipped}`
+      );
+      return res.json(result);
+    } catch (e) {
+      console.error('[birthdayCampaigns] ingest-zig (service token):', e);
+      return res.status(e.statusCode || 500).json({
+        message: e.message || 'Erro ao ingerir contatos da Zig',
+      });
+    }
+  });
 
   router.use(auth);
   router.use(authorize(...allowedRoles));
@@ -86,6 +126,29 @@ module.exports = (pool) => {
     return Array.isArray(scope?.allowedEstablishmentIds)
       && scope.allowedEstablishmentIds.includes(id);
   }
+
+  router.post('/ingest-zig', async (req, res) => {
+    try {
+      const scope = await resolveScope(req.user);
+      const establishmentId = Number(req.body?.establishment_id) || JUSTINO_ESTABLISHMENT_ID;
+      if (!canAccessEstablishment(scope, establishmentId)) {
+        return res.status(403).json({ message: 'Acesso negado para este estabelecimento' });
+      }
+      const result = await ingestZigClientesItems(pool, req.body, {
+        establishmentId,
+        source: req.body?.source || 'admin-zig-upload',
+      });
+      console.log(
+        `[birthdayCampaigns] ingest-zig (admin) establishment_id=${establishmentId} user_id=${req.user?.id} mapped=${result.totalMapped} imported=${result.imported} updated=${result.updated}`
+      );
+      return res.json(result);
+    } catch (e) {
+      console.error('[birthdayCampaigns] ingest-zig:', e);
+      return res.status(e.statusCode || 500).json({
+        message: e.message || 'Erro ao importar contatos da Zig',
+      });
+    }
+  });
 
   router.post('/sync-zig', async (req, res) => {
     try {
@@ -246,3 +309,5 @@ module.exports = (pool) => {
 
   return router;
 };
+
+module.exports.isValidZigSyncToken = isValidZigSyncToken;

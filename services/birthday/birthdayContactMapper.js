@@ -13,19 +13,31 @@ function parseBirthDate(raw) {
   const text = String(raw).trim();
   if (!text) return null;
 
+  let year;
+  let month;
+  let day;
+
   // yyyy-MM-dd ou yyyy-MM-ddTHH:mm...
   const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-
-  // dd/MM/yyyy ou dd-MM-yyyy
-  const br = text.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-  if (br) {
-    const day = br[1].padStart(2, '0');
-    const month = br[2].padStart(2, '0');
-    return `${br[3]}-${month}-${day}`;
+  if (iso) {
+    year = Number(iso[1]);
+    month = Number(iso[2]);
+    day = Number(iso[3]);
+  } else {
+    // dd/MM/yyyy ou dd-MM-yyyy
+    const br = text.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+    if (!br) return null;
+    day = Number(br[1]);
+    month = Number(br[2]);
+    year = Number(br[3]);
   }
 
-  return null;
+  const maxYear = new Date().getFullYear();
+  if (year < 1920 || year > maxYear || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 function birthMonthTag(birthDate) {
@@ -37,12 +49,23 @@ function birthMonthTag(birthDate) {
 
 function mapZigClienteRow(row, options = {}) {
   const establishmentId = Number(options.establishmentId) || JUSTINO_ESTABLISHMENT_ID;
-  const waId = normalizeWaId(row?.telefone ?? row?.phone ?? row?.wa_id ?? row?.waId);
-  const birthDate = parseBirthDate(
-    row?.data_nascimento ?? row?.birth_date ?? row?.dataNascimento ?? row?.nascimento
+  const waId = normalizeWaId(
+    row?.telefone ?? row?.celular ?? row?.whatsapp ?? row?.phone ?? row?.phoneNumber ?? row?.wa_id ?? row?.waId
   );
-  const nome = String(row?.nome ?? row?.contact_name ?? row?.name ?? '').trim() || null;
-  const email = String(row?.email ?? row?.client_email ?? '').trim() || null;
+  const birthDate = parseBirthDate(
+    row?.data_nascimento ??
+      row?.dataNascimento ??
+      row?.birth_date ??
+      row?.birthDate ??
+      row?.birthday ??
+      row?.nascimento ??
+      row?.aniversario
+  );
+  const nome =
+    String(
+      row?.nome ?? row?.fullName ?? row?.customerName ?? row?.contact_name ?? row?.name ?? ''
+    ).trim() || null;
+  const email = String(row?.email ?? row?.client_email ?? row?.mail ?? '').trim() || null;
   const tags = Array.isArray(options.tags) && options.tags.length
     ? options.tags.map((t) => String(t).trim()).filter(Boolean)
     : [...DEFAULT_TAGS];
