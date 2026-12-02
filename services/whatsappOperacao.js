@@ -8,6 +8,7 @@ const {
   filtrosTabela,
   queryUm,
   queryLista,
+  runWithConcurrency,
 } = require('./whatsappDashboard');
 
 const DIAS_PG = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -120,44 +121,53 @@ async function carregarOperacao(pool, options = {}) {
 
   const [
     conversas,
-    tempos,
+    primeiraRespostaRows,
     origemSessoes,
     heatmapConversas,
     resolvidosPorDia,
-    primeiraRespostaPorDia,
     tempoAtendimentoPorDia,
     categorias,
     cancelamentos,
-  ] = await Promise.all([
-    queryUm(
+  ] = await runWithConcurrency([
+    () => (options.preloadedConversas
+      ? Promise.resolve(options.preloadedConversas)
+      : queryUm(
+        pool,
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status = 'resolved')::int AS resolvidas,
+                COUNT(*) FILTER (WHERE human_takeover_until IS NOT NULL)::int AS passaram_humano,
+                COUNT(*) FILTER (WHERE human_takeover_until IS NULL)::int AS ia
+           FROM whatsapp_conversations ${conv.where}`,
+        conv.params,
+        { total: 0, resolvidas: 0, passaram_humano: 0, ia: 0 },
+      )),
+    () => queryLista(
       pool,
-      `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE status = 'resolved')::int AS resolvidas,
-              COUNT(*) FILTER (WHERE human_takeover_until IS NOT NULL)::int AS passaram_humano,
-              COUNT(*) FILTER (WHERE human_takeover_until IS NULL)::int AS ia
-         FROM whatsapp_conversations ${conv.where}`,
-      conv.params,
-      { total: 0, resolvidas: 0, passaram_humano: 0, ia: 0 },
-    ),
-    queryUm(
-      pool,
-      `SELECT AVG(EXTRACT(EPOCH FROM (pri.out_at - pri.in_at))) AS media,
-              PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (pri.out_at - pri.in_at))) AS mediana
-         FROM (
-           SELECT MIN(m.created_at) FILTER (WHERE m.direction = 'inbound') AS in_at,
-                  MIN(m.created_at) FILTER (WHERE m.direction = 'outbound') AS out_at
-             FROM whatsapp_messages m
-             JOIN whatsapp_conversations wc ON wc.id = m.conversation_id
-            ${convWc.where}
-            GROUP BY wc.id
-         ) pri
-        WHERE pri.in_at IS NOT NULL
-          AND pri.out_at IS NOT NULL
-          AND pri.out_at >= pri.in_at`,
+      `WITH pri_raw AS (
+         SELECT MIN(m.created_at) FILTER (WHERE m.direction = 'inbound') AS in_at,
+                MIN(m.created_at) FILTER (WHERE m.direction = 'outbound') AS out_at
+           FROM whatsapp_messages m
+           JOIN whatsapp_conversations wc ON wc.id = m.conversation_id
+          ${convWc.where}
+          GROUP BY wc.id
+       ),
+       pri AS (
+         SELECT EXTRACT(DOW FROM in_at AT TIME ZONE '${TZ}')::int AS dow,
+                EXTRACT(EPOCH FROM (out_at - in_at)) AS diff_s
+           FROM pri_raw
+          WHERE in_at IS NOT NULL
+            AND out_at IS NOT NULL
+            AND out_at >= in_at
+       )
+       SELECT GROUPING(dow) AS is_global,
+              dow,
+              AVG(diff_s) AS segundos,
+              PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY diff_s) AS mediana
+         FROM pri
+        GROUP BY GROUPING SETS ((), (dow))`,
       convWc.params,
-      { media: null, mediana: null },
     ),
-    queryLista(
+    () => queryLista(
       pool,
       `SELECT canal, COUNT(*)::int AS n FROM (
           SELECT CASE
@@ -178,7 +188,7 @@ async function carregarOperacao(pool, options = {}) {
        ORDER BY n DESC`,
       convWc.params,
     ),
-    queryLista(
+    () => queryLista(
       pool,
       `SELECT EXTRACT(DOW FROM m.created_at AT TIME ZONE '${TZ}')::int AS dow,
               EXTRACT(HOUR FROM m.created_at AT TIME ZONE '${TZ}')::int AS hora,
@@ -189,30 +199,14 @@ async function carregarOperacao(pool, options = {}) {
         GROUP BY 1, 2`,
       msg.params,
     ),
-    queryLista(
+    () => queryLista(
       pool,
       `SELECT EXTRACT(DOW FROM updated_at AT TIME ZONE '${TZ}')::int AS dow, COUNT(*)::int AS n
          FROM whatsapp_conversations ${resolvidasFiltro.where}
         GROUP BY 1`,
       resolvidasFiltro.params,
     ),
-    queryLista(
-      pool,
-      `SELECT EXTRACT(DOW FROM pri.in_at AT TIME ZONE '${TZ}')::int AS dow,
-              AVG(EXTRACT(EPOCH FROM (pri.out_at - pri.in_at))) AS segundos
-         FROM (
-           SELECT MIN(m.created_at) FILTER (WHERE m.direction = 'inbound') AS in_at,
-                  MIN(m.created_at) FILTER (WHERE m.direction = 'outbound') AS out_at
-             FROM whatsapp_messages m
-             JOIN whatsapp_conversations wc ON wc.id = m.conversation_id
-            ${convWc.where}
-            GROUP BY wc.id
-         ) pri
-        WHERE pri.in_at IS NOT NULL AND pri.out_at IS NOT NULL AND pri.out_at >= pri.in_at
-        GROUP BY 1`,
-      convWc.params,
-    ),
-    queryLista(
+    () => queryLista(
       pool,
       `SELECT EXTRACT(DOW FROM created_at AT TIME ZONE '${TZ}')::int AS dow,
               AVG(EXTRACT(EPOCH FROM (updated_at - created_at)) / 60.0) AS minutos
@@ -220,20 +214,22 @@ async function carregarOperacao(pool, options = {}) {
         GROUP BY 1`,
       conv.params,
     ),
-    queryLista(
-      pool,
-      `SELECT COALESCE(NULLIF(m.intent, ''), 'sem_tema') AS intent, COUNT(*)::int AS n
-         FROM whatsapp_messages m
-         JOIN whatsapp_conversations wc ON wc.id = m.conversation_id
-        ${convWc.where ? `${convWc.where} AND` : 'WHERE'}
-          m.direction = 'inbound'
-          AND COALESCE(m.intent, '') NOT LIKE 'CAMPAIGN%'
-        GROUP BY 1
-        ORDER BY n DESC
-        LIMIT 8`,
-      convWc.params,
-    ),
-    queryLista(
+    () => (options.preloadedCategorias
+      ? Promise.resolve(options.preloadedCategorias)
+      : queryLista(
+        pool,
+        `SELECT COALESCE(NULLIF(m.intent, ''), 'sem_tema') AS intent, COUNT(*)::int AS n
+           FROM whatsapp_messages m
+           JOIN whatsapp_conversations wc ON wc.id = m.conversation_id
+          ${convWc.where ? `${convWc.where} AND` : 'WHERE'}
+            m.direction = 'inbound'
+            AND COALESCE(m.intent, '') NOT LIKE 'CAMPAIGN%'
+          GROUP BY 1
+          ORDER BY n DESC
+          LIMIT 8`,
+        convWc.params,
+      )),
+    () => queryLista(
       pool,
       `SELECT motivo, COUNT(*)::int AS n FROM (
           SELECT CASE
@@ -254,6 +250,9 @@ async function carregarOperacao(pool, options = {}) {
     ),
   ]);
 
+  const globalPri = (primeiraRespostaRows || []).find((r) => Number(r.is_global) === 1) || {};
+  const primeiraRespostaPorDia = (primeiraRespostaRows || []).filter((r) => Number(r.is_global) === 0);
+
   return montarOperacao({
     conversas: {
       total: soNumero(conversas.total),
@@ -261,8 +260,8 @@ async function carregarOperacao(pool, options = {}) {
       passaramHumano: soNumero(conversas.passaram_humano),
       ia: soNumero(conversas.ia),
     },
-    primeiraRespostaSegundos: tempos.media == null ? null : soNumero(tempos.media),
-    primeiraRespostaMediana: tempos.mediana == null ? null : soNumero(tempos.mediana),
+    primeiraRespostaSegundos: globalPri.segundos == null ? null : soNumero(globalPri.segundos),
+    primeiraRespostaMediana: globalPri.mediana == null ? null : soNumero(globalPri.mediana),
     origemSessoes,
     heatmapConversas: heatmapConversas.map((row) => ({
       dow: soNumero(row.dow),

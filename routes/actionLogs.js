@@ -35,6 +35,28 @@ function appendActionCategoryFilter(sql, params, paramIndex, actionCategory) {
 }
 
 module.exports = (pool) => {
+  const userLookupCache = new Map();
+  const USER_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  async function resolveUserSummary(userId) {
+    const key = Number(userId);
+    const now = Date.now();
+    const cached = userLookupCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return cached.user;
+    }
+    const usersResult = await pool.query(
+      'SELECT id, name, email, role FROM users WHERE id = $1',
+      [key]
+    );
+    const user = usersResult.rows[0] || null;
+    if (user) {
+      if (userLookupCache.size > 500) userLookupCache.clear();
+      userLookupCache.set(key, { user, expiresAt: now + USER_CACHE_TTL_MS });
+    }
+    return user;
+  }
+
   /**
    * @route   POST /api/action-logs
    */
@@ -60,38 +82,38 @@ module.exports = (pool) => {
 
       const ipAddress = req.ip || req.connection?.remoteAddress;
       const userAgent = req.get('user-agent');
+      const requestMethod = req.method;
+      const requestUrl = req.originalUrl;
 
-      const usersResult = await pool.query(
-        'SELECT id, name, email, role FROM users WHERE id = $1',
-        [req.user.id]
-      );
-
-      if (usersResult.rows.length === 0) {
+      const user = await resolveUserSummary(req.user.id);
+      if (!user) {
         return res.status(404).json({
           success: false,
           error: 'Usuário não encontrado'
         });
       }
 
-      const user = usersResult.rows[0];
-
-      await logAction(pool, {
-        userId: user.id,
-        userName: user.name,
-        userEmail: user.email,
-        userRole: user.role,
-        actionType,
-        actionDescription,
-        resourceType,
-        resourceId,
-        establishmentId,
-        establishmentName,
-        ipAddress,
-        userAgent,
-        requestMethod: req.method,
-        requestUrl: req.originalUrl,
-        status: status || 'success',
-        additionalData
+      setImmediate(() => {
+        logAction(pool, {
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          userRole: user.role,
+          actionType,
+          actionDescription,
+          resourceType,
+          resourceId,
+          establishmentId,
+          establishmentName,
+          ipAddress,
+          userAgent,
+          requestMethod,
+          requestUrl,
+          status: status || 'success',
+          additionalData
+        }).catch((err) => {
+          console.error('❌ Erro assíncrono em action-logs:', err?.message || err);
+        });
       });
 
       res.status(201).json({

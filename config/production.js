@@ -17,6 +17,7 @@ module.exports = {
         'https://www.grupoideiaum.com.br'
       ],
       credentials: true,
+      maxAge: 86400,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Content-Length']
     }

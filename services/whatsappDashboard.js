@@ -207,6 +207,38 @@ async function queryLista(pool, sql, params) {
   }
 }
 
+const dashboardCacheByPool = new WeakMap();
+const DASHBOARD_CACHE_TTL_MS = Math.max(
+  0,
+  Number(process.env.WHATSAPP_DASHBOARD_CACHE_TTL_MS || 60000),
+);
+const DASHBOARD_QUERY_CONCURRENCY = Math.min(
+  Math.max(Number(process.env.WHATSAPP_DASHBOARD_CONCURRENCY || 3), 1),
+  6,
+);
+
+function getDashboardStore(pool) {
+  let store = dashboardCacheByPool.get(pool);
+  if (!store) {
+    store = { entries: new Map(), inFlight: new Map() };
+    dashboardCacheByPool.set(pool, store);
+  }
+  return store;
+}
+
+async function runWithConcurrency(tasks, limit = DASHBOARD_QUERY_CONCURRENCY) {
+  const results = new Array(tasks.length);
+  let nextIdx = 0;
+  const workers = Array.from({ length: Math.min(limit, tasks.length) }, async () => {
+    while (nextIdx < tasks.length) {
+      const current = nextIdx++;
+      results[current] = await tasks[current]();
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 function filtrosTabela(start, end, establishmentId, alias = '') {
   const col = alias ? `${alias}.` : '';
   const params = [];
@@ -227,243 +259,289 @@ async function carregarDashboard(pool, options = {}) {
   const establishmentId = Number(options.establishmentId);
   const estab = Number.isFinite(establishmentId) && establishmentId > 0 ? establishmentId : null;
 
-  const conv = filtrosTabela(inicio, fim, estab);
-  const convWc = filtrosTabela(inicio, fim, estab, 'wc');
-  const convAnt = filtrosTabela(anteriorInicio, anteriorFim, estab);
-  const res = filtrosTabela(inicio, fim, estab);
-  const resRr = filtrosTabela(inicio, fim, estab, 'rr');
-  const resAnt = filtrosTabela(anteriorInicio, anteriorFim, estab);
+  let orgKey = 'none';
+  try {
+    const { getTenantContext } = require('../tenancy/tenantContext');
+    const ctx = getTenantContext();
+    if (ctx) orgKey = `${ctx.isSuperAdmin ? 'sa' : 'u'}:${ctx.organizationId || 0}`;
+  } catch (_e) {
+    // fallback seguro
+  }
 
-  const contactParams = [];
-  const contactWhere = [
-    ...whereEstab('last_establishment_id', estab, contactParams),
-    ...whereDatas('last_seen_at', inicio, fim, contactParams),
-  ];
-  const contactSql = contactWhere.length ? `WHERE ${contactWhere.join(' AND ')}` : '';
+  const cacheKey = `${orgKey}|${estab || 'all'}|${inicio}|${fim}`;
+  const store = pool && typeof pool === 'object' && DASHBOARD_CACHE_TTL_MS > 0
+    ? getDashboardStore(pool)
+    : null;
 
-  const { carregarOperacao } = require('./whatsappOperacao');
-  const { carregarZigPeriodo, aplicarPessoas } = require('./whatsappZig');
-  const operacaoP = carregarOperacao(pool, { inicio, fim, establishmentId: estab });
-  const zigP = carregarZigPeriodo(pool, { inicio, fim, establishmentId: estab });
+  if (store && !options.skipCache) {
+    const hit = store.entries.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.value;
+    }
+    const pending = store.inFlight.get(cacheKey);
+    if (pending) return pending;
+  }
 
-  const [
-    conversas,
-    conversasAnterior,
-    reservas,
-    reservasAnterior,
-    origens,
-    tentaramRow,
-    temas,
-    heatmap,
-    serieConversas,
-    serieReservas,
-    tempoRow,
-    iaRow,
-    contacts,
-  ] = await Promise.all([
-    queryUm(
-      pool,
-      `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE status = 'resolved')::int AS resolvidas,
-              COUNT(*) FILTER (WHERE human_takeover_until IS NOT NULL AND human_takeover_until > NOW())::int AS handoff_ativo,
-              COUNT(*) FILTER (WHERE human_takeover_until IS NOT NULL)::int AS passaram_humano
-         FROM whatsapp_conversations ${conv.where}`,
-      conv.params,
-      { total: 0, resolvidas: 0, handoff_ativo: 0, passaram_humano: 0 },
-    ),
-    queryUm(
-      pool,
-      `SELECT COUNT(*)::int AS total FROM whatsapp_conversations ${convAnt.where}`,
-      convAnt.params,
-      { total: 0 },
-    ),
-    queryUm(
-      pool,
-      `SELECT COUNT(*)::int AS total,
-              COALESCE(SUM(number_of_people), 0)::int AS pessoas,
-              COUNT(*) FILTER (WHERE lower(COALESCE(origin, '')) LIKE '%whatsapp%')::int AS whatsapp,
-              COUNT(*) FILTER (WHERE ${statusConfirmada()})::int AS confirmadas,
-              COUNT(*) FILTER (WHERE ${checkinExpr()})::int AS compareceram,
-              COALESCE(SUM(number_of_people) FILTER (WHERE ${checkinExpr()}), 0)::int AS pessoas_compareceram,
-              COALESCE(SUM(number_of_people) FILTER (WHERE ${checkinExpr()} AND lower(COALESCE(origin, '')) LIKE '%whatsapp%'), 0)::int AS pessoas_compareceram_whatsapp,
-              COUNT(*) FILTER (WHERE lower(replace(COALESCE(status, ''), '_', '-')) LIKE '%cancel%')::int AS canceladas,
-              COUNT(*) FILTER (WHERE lower(replace(COALESCE(status, ''), '_', '-')) LIKE '%no%show%')::int AS noshow
-         FROM restaurant_reservations ${res.where}`,
-      res.params,
-      { total: 0, pessoas: 0, whatsapp: 0, confirmadas: 0, compareceram: 0, pessoas_compareceram: 0, pessoas_compareceram_whatsapp: 0, canceladas: 0, noshow: 0 },
-    ),
-    queryUm(
-      pool,
-      `SELECT COUNT(*)::int AS total,
-              COALESCE(SUM(number_of_people), 0)::int AS pessoas,
-              COUNT(*) FILTER (WHERE lower(COALESCE(origin, '')) LIKE '%whatsapp%')::int AS whatsapp
-         FROM restaurant_reservations ${resAnt.where}`,
-      resAnt.params,
-      { total: 0, pessoas: 0, whatsapp: 0 },
-    ),
-    queryLista(
-      pool,
-      `SELECT COALESCE(origin, '') AS origin,
-              COUNT(*)::int AS reservas,
-              COALESCE(SUM(number_of_people), 0)::int AS pessoas
-         FROM restaurant_reservations ${res.where}
-        GROUP BY 1
-        ORDER BY reservas DESC`,
-      res.params,
-    ),
-    queryUm(
-      pool,
-      `SELECT COUNT(*)::int AS n
-         FROM agent_conversation_context acc
-         JOIN whatsapp_conversations wc ON wc.id = acc.conversation_id
-        ${convWc.where ? `${convWc.where} AND` : 'WHERE'}
-          (
-            COALESCE(acc.working_state->>'reservation_date', '') <> ''
-            OR COALESCE(acc.working_state->>'quantidade_convidados', '') <> ''
-            OR COALESCE(acc.working_state->>'client_name', '') <> ''
-          )`,
-      convWc.params,
-      { n: 0 },
-    ),
-    queryLista(
-      pool,
-      `SELECT COALESCE(NULLIF(m.intent, ''), 'sem_tema') AS intent, COUNT(*)::int AS n
-         FROM whatsapp_messages m
-         JOIN whatsapp_conversations wc ON wc.id = m.conversation_id
-        ${convWc.where ? `${convWc.where} AND` : 'WHERE'}
-          m.direction = 'inbound'
-          AND COALESCE(m.intent, '') NOT LIKE 'CAMPAIGN%'
-        GROUP BY 1
-        ORDER BY n DESC
-        LIMIT 8`,
-      convWc.params,
-    ),
-    queryLista(
-      pool,
-      `SELECT EXTRACT(DOW FROM created_at AT TIME ZONE '${TZ}')::int AS dow,
-              EXTRACT(HOUR FROM created_at AT TIME ZONE '${TZ}')::int AS hora,
-              COUNT(*)::int AS n
-         FROM restaurant_reservations ${res.where}
-        GROUP BY 1, 2`,
-      res.params,
-    ),
-    queryLista(
-      pool,
-      `SELECT (created_at AT TIME ZONE '${TZ}')::date::text AS date, COUNT(*)::int AS n
-         FROM whatsapp_conversations ${conv.where}
-        GROUP BY 1
-        ORDER BY 1`,
-      conv.params,
-    ),
-    queryLista(
-      pool,
-      `SELECT (created_at AT TIME ZONE '${TZ}')::date::text AS date, COUNT(*)::int AS n
-         FROM restaurant_reservations ${res.where}
-        GROUP BY 1
-        ORDER BY 1`,
-      res.params,
-    ),
-    queryUm(
-      pool,
-      `SELECT AVG(EXTRACT(EPOCH FROM (rr.created_at - first_in.first_at)) / 3600.0) AS horas
-         FROM restaurant_reservations rr
-         JOIN whatsapp_conversations wc
-           ON right(regexp_replace(COALESCE(rr.client_phone, ''), '\\D', '', 'g'), 8)
-            = right(regexp_replace(COALESCE(wc.wa_id, ''), '\\D', '', 'g'), 8)
-         JOIN LATERAL (
+  const computePromise = (async () => {
+    const conv = filtrosTabela(inicio, fim, estab);
+    const convWc = filtrosTabela(inicio, fim, estab, 'wc');
+    const convAnt = filtrosTabela(anteriorInicio, anteriorFim, estab);
+    const res = filtrosTabela(inicio, fim, estab);
+    const resRr = filtrosTabela(inicio, fim, estab, 'rr');
+    const resAnt = filtrosTabela(anteriorInicio, anteriorFim, estab);
+
+    const contactParams = [];
+    const contactWhere = [
+      ...whereEstab('last_establishment_id', estab, contactParams),
+      ...whereDatas('last_seen_at', inicio, fim, contactParams),
+    ];
+    const contactSql = contactWhere.length ? `WHERE ${contactWhere.join(' AND ')}` : '';
+
+    const { carregarOperacao } = require('./whatsappOperacao');
+    const { carregarZigPeriodo, aplicarPessoas } = require('./whatsappZig');
+
+    // Executa com concorrência controlada (máx 3 conexões simultâneas) para nunca
+    // esgotar o pg.Pool em produção.
+    const [
+      conversas,
+      conversasAnterior,
+      reservas,
+      reservasAnterior,
+      origens,
+      tentaramRow,
+      temas,
+      heatmap,
+      serieConversas,
+      serieReservas,
+      conversaoIaRow,
+      contacts,
+    ] = await runWithConcurrency([
+      () => queryUm(
+        pool,
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status = 'resolved')::int AS resolvidas,
+                COUNT(*) FILTER (WHERE human_takeover_until IS NOT NULL AND human_takeover_until > NOW())::int AS handoff_ativo,
+                COUNT(*) FILTER (WHERE human_takeover_until IS NOT NULL)::int AS passaram_humano,
+                COUNT(*) FILTER (WHERE human_takeover_until IS NULL)::int AS ia
+           FROM whatsapp_conversations ${conv.where}`,
+        conv.params,
+        { total: 0, resolvidas: 0, handoff_ativo: 0, passaram_humano: 0, ia: 0 },
+      ),
+      () => queryUm(
+        pool,
+        `SELECT COUNT(*)::int AS total FROM whatsapp_conversations ${convAnt.where}`,
+        convAnt.params,
+        { total: 0 },
+      ),
+      () => queryUm(
+        pool,
+        `SELECT COUNT(*)::int AS total,
+                COALESCE(SUM(number_of_people), 0)::int AS pessoas,
+                COUNT(*) FILTER (WHERE lower(COALESCE(origin, '')) LIKE '%whatsapp%')::int AS whatsapp,
+                COUNT(*) FILTER (WHERE ${statusConfirmada()})::int AS confirmadas,
+                COUNT(*) FILTER (WHERE ${checkinExpr()})::int AS compareceram,
+                COALESCE(SUM(number_of_people) FILTER (WHERE ${checkinExpr()}), 0)::int AS pessoas_compareceram,
+                COALESCE(SUM(number_of_people) FILTER (WHERE ${checkinExpr()} AND lower(COALESCE(origin, '')) LIKE '%whatsapp%'), 0)::int AS pessoas_compareceram_whatsapp,
+                COUNT(*) FILTER (WHERE lower(replace(COALESCE(status, ''), '_', '-')) LIKE '%cancel%')::int AS canceladas,
+                COUNT(*) FILTER (WHERE lower(replace(COALESCE(status, ''), '_', '-')) LIKE '%no%show%')::int AS noshow
+           FROM restaurant_reservations ${res.where}`,
+        res.params,
+        { total: 0, pessoas: 0, whatsapp: 0, confirmadas: 0, compareceram: 0, pessoas_compareceram: 0, pessoas_compareceram_whatsapp: 0, canceladas: 0, noshow: 0 },
+      ),
+      () => queryUm(
+        pool,
+        `SELECT COUNT(*)::int AS total,
+                COALESCE(SUM(number_of_people), 0)::int AS pessoas,
+                COUNT(*) FILTER (WHERE lower(COALESCE(origin, '')) LIKE '%whatsapp%')::int AS whatsapp
+           FROM restaurant_reservations ${resAnt.where}`,
+        resAnt.params,
+        { total: 0, pessoas: 0, whatsapp: 0 },
+      ),
+      () => queryLista(
+        pool,
+        `SELECT COALESCE(origin, '') AS origin,
+                COUNT(*)::int AS reservas,
+                COALESCE(SUM(number_of_people), 0)::int AS pessoas
+           FROM restaurant_reservations ${res.where}
+          GROUP BY 1
+          ORDER BY reservas DESC`,
+        res.params,
+      ),
+      () => queryUm(
+        pool,
+        `SELECT COUNT(*)::int AS n
+           FROM agent_conversation_context acc
+           JOIN whatsapp_conversations wc ON wc.id = acc.conversation_id
+          ${convWc.where ? `${convWc.where} AND` : 'WHERE'}
+            (
+              COALESCE(acc.working_state->>'reservation_date', '') <> ''
+              OR COALESCE(acc.working_state->>'quantidade_convidados', '') <> ''
+              OR COALESCE(acc.working_state->>'client_name', '') <> ''
+            )`,
+        convWc.params,
+        { n: 0 },
+      ),
+      () => queryLista(
+        pool,
+        `SELECT COALESCE(NULLIF(m.intent, ''), 'sem_tema') AS intent, COUNT(*)::int AS n
+           FROM whatsapp_messages m
+           JOIN whatsapp_conversations wc ON wc.id = m.conversation_id
+          ${convWc.where ? `${convWc.where} AND` : 'WHERE'}
+            m.direction = 'inbound'
+            AND COALESCE(m.intent, '') NOT LIKE 'CAMPAIGN%'
+          GROUP BY 1
+          ORDER BY n DESC
+          LIMIT 8`,
+        convWc.params,
+      ),
+      () => queryLista(
+        pool,
+        `SELECT EXTRACT(DOW FROM created_at AT TIME ZONE '${TZ}')::int AS dow,
+                EXTRACT(HOUR FROM created_at AT TIME ZONE '${TZ}')::int AS hora,
+                COUNT(*)::int AS n
+           FROM restaurant_reservations ${res.where}
+          GROUP BY 1, 2`,
+        res.params,
+      ),
+      () => queryLista(
+        pool,
+        `SELECT (created_at AT TIME ZONE '${TZ}')::date::text AS date, COUNT(*)::int AS n
+           FROM whatsapp_conversations ${conv.where}
+          GROUP BY 1
+          ORDER BY 1`,
+        conv.params,
+      ),
+      () => queryLista(
+        pool,
+        `SELECT (created_at AT TIME ZONE '${TZ}')::date::text AS date, COUNT(*)::int AS n
+           FROM restaurant_reservations ${res.where}
+          GROUP BY 1
+          ORDER BY 1`,
+        res.params,
+      ),
+      () => queryUm(
+        pool,
+        `WITH rr_w AS (
+           SELECT rr.id, rr.created_at,
+                  right(regexp_replace(COALESCE(rr.client_phone, ''), '\\D', '', 'g'), 8) AS phone8
+             FROM restaurant_reservations rr
+            ${resRr.where ? `${resRr.where} AND` : 'WHERE'}
+              lower(COALESCE(rr.origin, '')) LIKE '%whatsapp%'
+         ),
+         wc_w AS (
+           SELECT wc.id, wc.human_takeover_until,
+                  right(regexp_replace(COALESCE(wc.wa_id, ''), '\\D', '', 'g'), 8) AS phone8
+             FROM whatsapp_conversations wc
+            ${estab ? 'WHERE wc.establishment_id = $1' : ''}
+         )
+         SELECT
+           COUNT(DISTINCT rr_w.id) FILTER (
+             WHERE wc_w.human_takeover_until IS NULL OR wc_w.human_takeover_until < rr_w.created_at
+           )::int AS reservas,
+           AVG(EXTRACT(EPOCH FROM (rr_w.created_at - first_in.first_at)) / 3600.0) FILTER (
+             WHERE first_in.first_at IS NOT NULL AND rr_w.created_at >= first_in.first_at
+           ) AS horas
+         FROM rr_w
+         JOIN wc_w ON wc_w.phone8 = rr_w.phone8 AND length(rr_w.phone8) = 8
+         LEFT JOIN LATERAL (
            SELECT MIN(m.created_at) AS first_at
              FROM whatsapp_messages m
-            WHERE m.conversation_id = wc.id AND m.direction = 'inbound'
-         ) first_in ON first_in.first_at IS NOT NULL
-        ${resRr.where ? `${resRr.where} AND` : 'WHERE'}
-          lower(COALESCE(rr.origin, '')) LIKE '%whatsapp%'
-          AND rr.created_at >= first_in.first_at`,
-      resRr.params,
-      { horas: null },
-    ),
-    queryUm(
-      pool,
-      `SELECT COUNT(*)::int AS reservas
-         FROM restaurant_reservations rr
-         JOIN whatsapp_conversations wc
-           ON right(regexp_replace(COALESCE(rr.client_phone, ''), '\\D', '', 'g'), 8)
-            = right(regexp_replace(COALESCE(wc.wa_id, ''), '\\D', '', 'g'), 8)
-        ${resRr.where ? `${resRr.where} AND` : 'WHERE'}
-          lower(COALESCE(rr.origin, '')) LIKE '%whatsapp%'
-          AND (wc.human_takeover_until IS NULL OR wc.human_takeover_until < rr.created_at)`,
-      resRr.params,
-      { reservas: 0 },
-    ),
-    queryUm(
-      pool,
-      `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE marketing_opt_in = TRUE)::int AS opt_in
-         FROM whatsapp_contacts ${contactSql}`,
-      contactParams,
-      { total: 0, opt_in: 0 },
-    ),
-  ]);
+            WHERE m.conversation_id = wc_w.id AND m.direction = 'inbound'
+         ) first_in ON true`,
+        resRr.params,
+        { reservas: 0, horas: null },
+      ),
+      () => queryUm(
+        pool,
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE marketing_opt_in = TRUE)::int AS opt_in
+           FROM whatsapp_contacts ${contactSql}`,
+        contactParams,
+        { total: 0, opt_in: 0 },
+      ),
+    ]);
 
-  const porDia = new Map();
-  serieConversas.forEach((row) => {
-    porDia.set(row.date, { date: row.date, conversas: soNumero(row.n), reservas: 0 });
-  });
-  serieReservas.forEach((row) => {
-    const atual = porDia.get(row.date) || { date: row.date, conversas: 0, reservas: 0 };
-    atual.reservas = soNumero(row.n);
-    porDia.set(row.date, atual);
-  });
+    const porDia = new Map();
+    serieConversas.forEach((row) => {
+      porDia.set(row.date, { date: row.date, conversas: soNumero(row.n), reservas: 0 });
+    });
+    serieReservas.forEach((row) => {
+      const atual = porDia.get(row.date) || { date: row.date, conversas: 0, reservas: 0 };
+      atual.reservas = soNumero(row.n);
+      porDia.set(row.date, atual);
+    });
 
-  const [operacao, zigBase] = await Promise.all([operacaoP, zigP]);
-  const zig = aplicarPessoas(
-    zigBase,
-    soNumero(reservas.pessoas_compareceram),
-    soNumero(reservas.pessoas_compareceram_whatsapp),
-  );
-  const dashboard = montarDashboard({
-    periodo: { inicio, fim, anteriorInicio, anteriorFim },
-    conversas: {
-      total: soNumero(conversas.total),
-      resolvidas: soNumero(conversas.resolvidas),
-      handoffAtivo: soNumero(conversas.handoff_ativo),
-      passaramHumano: soNumero(conversas.passaram_humano),
-    },
-    conversasAnterior: { total: soNumero(conversasAnterior.total) },
-    tentaramReservar: soNumero(tentaramRow.n),
-    reservas: {
-      total: soNumero(reservas.total),
-      pessoas: soNumero(reservas.pessoas),
-      whatsapp: soNumero(reservas.whatsapp),
-      confirmadas: soNumero(reservas.confirmadas),
-      compareceram: soNumero(reservas.compareceram),
-      canceladas: soNumero(reservas.canceladas),
-      noshow: soNumero(reservas.noshow),
-    },
-    reservasAnterior: {
-      total: soNumero(reservasAnterior.total),
-      pessoas: soNumero(reservasAnterior.pessoas),
-      whatsapp: soNumero(reservasAnterior.whatsapp),
-    },
-    origens: origens.map((row) => ({
-      origin: row.origin,
-      reservas: row.reservas,
-      pessoas: row.pessoas,
-    })),
-    ia: {
-      reservas: soNumero(iaRow.reservas),
-      conversas: soNumero(conversas.total),
-    },
-    temas,
-    heatmap: heatmap.map((row) => ({
-      dow: soNumero(row.dow),
-      hora: soNumero(row.hora),
-      n: soNumero(row.n),
-    })),
-    serie: [...porDia.values()].sort((a, b) => a.date.localeCompare(b.date)),
-    tempoConversaoHoras: tempoRow.horas == null ? null : soNumero(tempoRow.horas),
-    contacts: { total: soNumero(contacts.total), optIn: soNumero(contacts.opt_in) },
-  });
-  return { ...dashboard, operacao, zig };
+    const operacao = await carregarOperacao(pool, {
+      inicio,
+      fim,
+      establishmentId: estab,
+      preloadedConversas: conversas,
+      preloadedCategorias: temas,
+    });
+    const zigBase = await carregarZigPeriodo(pool, { inicio, fim, establishmentId: estab });
+    const zig = aplicarPessoas(
+      zigBase,
+      soNumero(reservas.pessoas_compareceram),
+      soNumero(reservas.pessoas_compareceram_whatsapp),
+    );
+    const dashboard = montarDashboard({
+      periodo: { inicio, fim, anteriorInicio, anteriorFim },
+      conversas: {
+        total: soNumero(conversas.total),
+        resolvidas: soNumero(conversas.resolvidas),
+        handoffAtivo: soNumero(conversas.handoff_ativo),
+        passaramHumano: soNumero(conversas.passaram_humano),
+      },
+      conversasAnterior: { total: soNumero(conversasAnterior.total) },
+      tentaramReservar: soNumero(tentaramRow.n),
+      reservas: {
+        total: soNumero(reservas.total),
+        pessoas: soNumero(reservas.pessoas),
+        whatsapp: soNumero(reservas.whatsapp),
+        confirmadas: soNumero(reservas.confirmadas),
+        compareceram: soNumero(reservas.compareceram),
+        canceladas: soNumero(reservas.canceladas),
+        noshow: soNumero(reservas.noshow),
+      },
+      reservasAnterior: {
+        total: soNumero(reservasAnterior.total),
+        pessoas: soNumero(reservasAnterior.pessoas),
+        whatsapp: soNumero(reservasAnterior.whatsapp),
+      },
+      origens: origens.map((row) => ({
+        origin: row.origin,
+        reservas: row.reservas,
+        pessoas: row.pessoas,
+      })),
+      ia: {
+        reservas: soNumero(conversaoIaRow.reservas),
+        conversas: soNumero(conversas.total),
+      },
+      temas,
+      heatmap: heatmap.map((row) => ({
+        dow: soNumero(row.dow),
+        hora: soNumero(row.hora),
+        n: soNumero(row.n),
+      })),
+      serie: [...porDia.values()].sort((a, b) => a.date.localeCompare(b.date)),
+      tempoConversaoHoras: conversaoIaRow.horas == null ? null : soNumero(conversaoIaRow.horas),
+      contacts: { total: soNumero(contacts.total), optIn: soNumero(contacts.opt_in) },
+    });
+    const result = { ...dashboard, operacao, zig };
+    if (store) {
+      if (store.entries.size > 100) store.entries.clear();
+      store.entries.set(cacheKey, { value: result, expiresAt: Date.now() + DASHBOARD_CACHE_TTL_MS });
+    }
+    return result;
+  })();
+
+  if (!store) return computePromise;
+  store.inFlight.set(cacheKey, computePromise);
+  try {
+    return await computePromise;
+  } finally {
+    store.inFlight.delete(cacheKey);
+  }
 }
 
 module.exports = {
@@ -478,4 +556,5 @@ module.exports = {
   filtrosTabela,
   queryUm,
   queryLista,
+  runWithConcurrency,
 };

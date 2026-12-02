@@ -159,25 +159,25 @@ if (process.env.NODE_ENV === 'production') {
   }
 }
 
-// Middleware
-app.use(cors(config.server.cors));
-
-// Garantir que o preflight OPTIONS responda sempre com CORS (evita bloqueio a partir de agilizaiapp.com.br etc.)
+// Middleware: responder preflight OPTIONS ANTES do cors() para garantir Access-Control-Max-Age (cache no browser)
 const allowedOrigins = config.server.cors.origin || [];
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') {
     const origin = req.headers.origin;
     if (origin && allowedOrigins.includes(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', (config.server.cors.methods || ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']).join(', '));
       res.setHeader('Access-Control-Allow-Headers', (config.server.cors.allowedHeaders || ['Content-Type', 'Authorization', 'X-Requested-With', 'Content-Length']).join(', '));
-      res.setHeader('Access-Control-Max-Age', '86400');
+      res.setHeader('Access-Control-Max-Age', String(config.server.cors.maxAge || 86400));
     }
     return res.status(204).end();
   }
   next();
 });
+
+app.use(cors(config.server.cors));
 
 const validateMetaWebhookSignature = require('./middleware/validateMetaWebhookSignature');
 const whatsappWebhookRoutes = require('./routes/whatsappWebhook');

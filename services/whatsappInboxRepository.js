@@ -702,6 +702,10 @@ async function listConversations(pool, options = {}) {
   }
 
   const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
+  const candidateLimit = Math.min(Math.max(limit + 50, 300), 1200);
+  const candidateLimitIdx = idx++;
+  params.push(candidateLimit);
+  const finalLimitIdx = idx++;
   params.push(limit);
 
   const readJoin =
@@ -744,7 +748,19 @@ async function listConversations(pool, options = {}) {
             c.id DESC`;
 
   const r = await pool.query(
-    `SELECT c.id, c.wa_id, c.contact_name, c.establishment_id, p.name AS establishment_name,
+    `WITH candidate_convs AS (
+       SELECT c.id, c.wa_id, c.contact_name, c.establishment_id,
+              c.status, c.assigned_user_id, c.assigned_at,
+              c.human_takeover_until, c.updated_at
+         FROM whatsapp_conversations c
+         ${whereClause}
+        ORDER BY
+          CASE WHEN c.human_takeover_until IS NOT NULL AND c.human_takeover_until > NOW() THEN 0 ELSE 1 END ASC,
+          c.updated_at DESC,
+          c.id DESC
+        LIMIT $${candidateLimitIdx}
+     )
+     SELECT c.id, c.wa_id, c.contact_name, c.establishment_id, p.name AS establishment_name,
             c.status, c.assigned_user_id, u.name AS assigned_user_name, c.assigned_at,
             c.human_takeover_until, c.updated_at,
             CASE WHEN c.wa_id LIKE 'ig:%' THEN 'INSTAGRAM' ELSE 'WHATSAPP' END AS source_channel,
@@ -757,7 +773,7 @@ async function listConversations(pool, options = {}) {
             ) AS last_body,
             lm.created_at AS last_message_at,
             lm.direction AS last_direction
-     FROM whatsapp_conversations c
+     FROM candidate_convs c
      LEFT JOIN places p ON p.id = c.establishment_id
      LEFT JOIN users u ON u.id = c.assigned_user_id
      ${readJoin}
@@ -768,9 +784,8 @@ async function listConversations(pool, options = {}) {
        ORDER BY m.created_at DESC, m.id DESC
        LIMIT 1
      ) lm ON true
-     ${whereClause}
      ${orderClause}
-     LIMIT $${idx}`,
+     LIMIT $${finalLimitIdx}`,
     params
   );
   return r.rows;
@@ -800,6 +815,18 @@ async function markConversationRead(pool, { userId, conversationId, lastMessageI
   return r.rows[0] || null;
 }
 
+const convCountCacheByPool = new WeakMap();
+const CONV_COUNT_TTL_MS = 15000;
+
+function getConvCountStore(pool) {
+  let store = convCountCacheByPool.get(pool);
+  if (!store) {
+    store = { entries: new Map(), inFlight: new Map() };
+    convCountCacheByPool.set(pool, store);
+  }
+  return store;
+}
+
 /** Contagem por estabelecimento para abas do inbox (independe do LIMIT da listagem). */
 async function countConversationsByEstablishment(pool, options = {}) {
   const allowedEstablishmentIds = Array.isArray(options.allowedEstablishmentIds)
@@ -808,39 +835,71 @@ async function countConversationsByEstablishment(pool, options = {}) {
         .filter((v) => Number.isFinite(v) && v > 0)
     : null;
 
-  const filters = [];
-  const params = [];
-  let idx = 1;
+  const tenantCtx = getTenantContext();
+  const orgKey = tenantCtx
+    ? `${tenantCtx.isSuperAdmin ? 'sa' : 'u'}:${tenantCtx.organizationId || 0}`
+    : 'none';
+  const cacheKey = `${orgKey}|${allowedEstablishmentIds ? allowedEstablishmentIds.slice().sort((a, b) => a - b).join(',') : 'all'}`;
+  const store = pool && typeof pool === 'object' ? getConvCountStore(pool) : null;
+  const now = Date.now();
 
-  if (allowedEstablishmentIds && allowedEstablishmentIds.length > 0) {
-    filters.push(`c.establishment_id = ANY($${idx++}::int[])`);
-    params.push(allowedEstablishmentIds);
-  }
-
-  const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
-
-  const r = await pool.query(
-    `SELECT c.establishment_id, COUNT(*)::int AS total
-       FROM whatsapp_conversations c
-       ${whereClause}
-      GROUP BY c.establishment_id`,
-    params
-  );
-
-  const byEstablishment = {};
-  let unassigned = 0;
-  let total = 0;
-  for (const row of r.rows) {
-    const count = Number(row.total) || 0;
-    total += count;
-    if (row.establishment_id == null) {
-      unassigned += count;
-    } else {
-      byEstablishment[String(row.establishment_id)] = count;
+  if (store) {
+    const hit = store.entries.get(cacheKey);
+    if (hit && hit.expiresAt > now) {
+      return hit.value;
     }
+    const pending = store.inFlight.get(cacheKey);
+    if (pending) return pending;
   }
 
-  return { total, unassigned, byEstablishment };
+  const run = (async () => {
+    const filters = [];
+    const params = [];
+    let idx = 1;
+
+    if (allowedEstablishmentIds && allowedEstablishmentIds.length > 0) {
+      filters.push(`c.establishment_id = ANY($${idx++}::int[])`);
+      params.push(allowedEstablishmentIds);
+    }
+
+    const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
+
+    const r = await pool.query(
+      `SELECT c.establishment_id, COUNT(*)::int AS total
+         FROM whatsapp_conversations c
+         ${whereClause}
+        GROUP BY c.establishment_id`,
+      params
+    );
+
+    const byEstablishment = {};
+    let unassigned = 0;
+    let total = 0;
+    for (const row of r.rows) {
+      const count = Number(row.total) || 0;
+      total += count;
+      if (row.establishment_id == null) {
+        unassigned += count;
+      } else {
+        byEstablishment[String(row.establishment_id)] = count;
+      }
+    }
+
+    const value = { total, unassigned, byEstablishment };
+    if (store) {
+      if (store.entries.size > 200) store.entries.clear();
+      store.entries.set(cacheKey, { value, expiresAt: Date.now() + CONV_COUNT_TTL_MS });
+    }
+    return value;
+  })();
+
+  if (!store) return run;
+  store.inFlight.set(cacheKey, run);
+  try {
+    return await run;
+  } finally {
+    store.inFlight.delete(cacheKey);
+  }
 }
 
 async function listMessages(pool, conversationId, limit = 500) {

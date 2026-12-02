@@ -8,7 +8,7 @@ const isLocalDatabase = /localhost|127\.0\.0\.1/i.test(connectionString);
 
 // Pool moderado: 20+ conexões + coletor pesado piorava contenção no Postgres.
 const poolMax = Math.min(
-  Math.max(Number(process.env.PG_POOL_MAX || 12), 5),
+  Math.max(Number(process.env.PG_POOL_MAX || 16), 5),
   25
 );
 const poolConnectTimeout = Math.min(

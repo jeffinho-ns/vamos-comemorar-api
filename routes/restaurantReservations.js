@@ -445,19 +445,20 @@ module.exports = (pool) => {
           COALESCE(NULLIF(TRIM(rr.area_display_name), ''), ra.name) as area_name,
           u.name as created_by_name,
           COALESCE(p.name, b.name) as establishment_name,
-          (
-            SELECT gl.event_type::text
-            FROM guest_lists gl
-            WHERE gl.reservation_id = rr.id
-              AND gl.reservation_type = 'restaurant'
-            ORDER BY gl.id DESC
-            LIMIT 1
-          ) as event_type
+          gl_latest.event_type
         FROM restaurant_reservations rr
         LEFT JOIN restaurant_areas ra ON rr.area_id = ra.id
         LEFT JOIN users u ON rr.created_by = u.id
         LEFT JOIN places p ON rr.establishment_id = p.id
         LEFT JOIN bars b ON rr.establishment_id = b.id
+        LEFT JOIN (
+          SELECT DISTINCT ON (reservation_id)
+            reservation_id,
+            event_type::text AS event_type
+          FROM guest_lists
+          WHERE reservation_type = 'restaurant'
+          ORDER BY reservation_id, id DESC
+        ) gl_latest ON gl_latest.reservation_id = rr.id
         WHERE 1=1
       `;
       const params = [];
