@@ -342,12 +342,20 @@ module.exports = (pool, app) => {
   async function persistCampaignOutbound(pool, { waId, contactName, establishmentId, campaign, delivery, intent }) {
     const preview = campaignPreviewText(campaign);
     const imageUrl = String(campaign?.image_url || '').trim();
-    // Não reatribui establishment_id da conversa — campanha é outbound de marketing;
-    // a casa do thread continua a definida pelo atendimento/IA (setConversationEstablishment).
+    // Só preenche a casa se o fio ainda não tiver establishment_id.
+    // Nunca sobrescreve casa já definida pelo atendimento/IA.
+    const existing = await inbox.getConversationByWaId(pool, waId);
+    const hasHouse =
+      existing?.establishment_id != null && Number(existing.establishment_id) > 0;
+    const campaignHouse = Number(establishmentId);
+    const houseForUpsert =
+      !hasHouse && Number.isFinite(campaignHouse) && campaignHouse > 0
+        ? campaignHouse
+        : null;
     const conv = await inbox.upsertConversation(pool, {
       waId,
       contactName,
-      establishmentId: null,
+      establishmentId: houseForUpsert,
     });
     const saved = await inbox.insertMessage(pool, {
       conversationId: conv.id,
