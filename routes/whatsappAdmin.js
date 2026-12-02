@@ -46,6 +46,7 @@ const requirePermission = require('../tenancy/requirePermission');
 const {
   loadUserScope: loadTenantScope,
 } = require('../tenancy/tenantScope');
+const { cachedByPool, buildUserCacheKey } = require('../tenancy/scopeCache');
 
 module.exports = (pool, app) => {
   const router = express.Router();
@@ -94,28 +95,30 @@ module.exports = (pool, app) => {
       return { isAdmin: true, allowedEstablishmentIds: [] };
     }
 
-    let allowedEstablishmentIds = [];
-    if (isSaasEnforced() || isSaasObserving()) {
-      const scope = await loadTenantScope(pool, user);
-      if (scope.isAdmin) {
+    return cachedByPool(pool, 'whatsappScope', buildUserCacheKey(user), async () => {
+      let allowedEstablishmentIds = [];
+      if (isSaasEnforced() || isSaasObserving()) {
+        const scope = await loadTenantScope(pool, user);
+        if (scope.isAdmin) {
+          return { isAdmin: true, allowedEstablishmentIds: [] };
+        }
+        allowedEstablishmentIds = [...(scope.establishmentIds || [])];
+      }
+
+      // Account admin / role admin da org: ver todas as casas do escopo tenant + UEP.
+      // Não tratar role=admin legado como bypass global do WhatsApp (só is_super_admin).
+      const uepIds = await loadUepWhatsappEstablishmentIds(user.id);
+      allowedEstablishmentIds = [
+        ...new Set([...allowedEstablishmentIds, ...uepIds]),
+      ];
+
+      // Fallback legado: role admin sem memberships/UEP ainda vê tudo (modo pré-SaaS).
+      if (allowedEstablishmentIds.length === 0 && isAdminRole(user)) {
         return { isAdmin: true, allowedEstablishmentIds: [] };
       }
-      allowedEstablishmentIds = [...(scope.establishmentIds || [])];
-    }
 
-    // Account admin / role admin da org: ver todas as casas do escopo tenant + UEP.
-    // Não tratar role=admin legado como bypass global do WhatsApp (só is_super_admin).
-    const uepIds = await loadUepWhatsappEstablishmentIds(user.id);
-    allowedEstablishmentIds = [
-      ...new Set([...allowedEstablishmentIds, ...uepIds]),
-    ];
-
-    // Fallback legado: role admin sem memberships/UEP ainda vê tudo (modo pré-SaaS).
-    if (allowedEstablishmentIds.length === 0 && isAdminRole(user)) {
-      return { isAdmin: true, allowedEstablishmentIds: [] };
-    }
-
-    return { isAdmin: false, allowedEstablishmentIds };
+      return { isAdmin: false, allowedEstablishmentIds };
+    });
   }
 
   function canAccessEstablishment(scope, establishmentId) {

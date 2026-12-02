@@ -75,17 +75,16 @@ module.exports = (pool) => {
       email,
     } = req.body;
 
-    const client = await pool.connect();
+    let client;
 
     try {
-      await client.query('BEGIN');
-
-      // Validar que id_casa_evento foi fornecido e é válido
+      // Validar que id_casa_evento foi fornecido e é válido antes de abrir transação
       if (!id_casa_evento || id_casa_evento === 0) {
-        await client.query('ROLLBACK');
-        client.release();
         return res.status(400).json({ message: 'Estabelecimento é obrigatório. Por favor, selecione um estabelecimento.' });
       }
+
+      client = await pool.connect();
+      await client.query('BEGIN');
 
       // Converter id_casa_evento para número desde o início
       let placeId = null;
@@ -100,7 +99,6 @@ module.exports = (pool) => {
             placeId = placeResult.rows[0].id;
           } else {
             await client.query('ROLLBACK');
-            client.release();
             return res.status(404).json({ message: 'Bar selecionado não encontrado.' });
           }
         }
@@ -112,7 +110,6 @@ module.exports = (pool) => {
       // Garantir que placeId seja um número inteiro válido
       if (!placeId || isNaN(placeId) || placeId <= 0) {
         await client.query('ROLLBACK');
-        client.release();
         return res.status(400).json({ message: `ID de estabelecimento inválido: ${id_casa_evento}` });
       }
 
@@ -120,7 +117,6 @@ module.exports = (pool) => {
       const placeCheck = await client.query('SELECT id, name FROM places WHERE id = $1', [placeId]);
       if (placeCheck.rows.length === 0) {
         await client.query('ROLLBACK');
-        client.release();
         return res.status(404).json({ message: `Estabelecimento com ID ${placeId} não encontrado.` });
       }
 
@@ -131,13 +127,11 @@ module.exports = (pool) => {
         estabelecimento_nome: placeCheck.rows[0].name
       });
 
-      // organization_id obrigatório (RLS NOT NULL) — derivado do estabelecimento operacional,
-      // com fallback para o tenant do usuário autenticado e, por fim, org piloto (fluxo público
-      // anônimo). Fecha o risco de 23502 caso o place não esteja mapeado em establishments.
+      // organization_id obrigatório (RLS NOT NULL) — usa a própria conexão `client` (sem checkout aninhado).
       const organizationIdForInsert =
-        (await resolveOrganizationIdForEstablishment(pool, placeId)) ??
+        (await resolveOrganizationIdForEstablishment(client, placeId)) ??
         (req.tenant?.primaryOrganizationId ?? null) ??
-        (await resolveOrganizationIdForUser(pool, req.user));
+        (await resolveOrganizationIdForUser(client, req.user));
 
       // Preparar dados para salvar (incluindo decoracao_preco, bebidas_completas, comidas_completas)
       const decoracaoPrecoValue = decoracao_preco ? parseFloat(decoracao_preco) : null;
@@ -518,6 +512,8 @@ module.exports = (pool) => {
       }
 
       await client.query('COMMIT');
+      client.release();
+      client = null;
       console.log('✅ Transação commitada com sucesso');
 
       // 📧 Enviar emails de confirmação (após commit bem-sucedido)
@@ -687,7 +683,7 @@ module.exports = (pool) => {
       });
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      if (client) await client.query('ROLLBACK').catch(() => {});
       console.error('Erro ao criar reserva de aniversário:', error);
       res.status(500).json({ message: 'Erro ao criar a reserva de aniversário.' });
     } finally {
@@ -754,65 +750,7 @@ module.exports = (pool) => {
       }
       
       query += ` ORDER BY br.created_at DESC`;
-      
-      console.log('📋 [GET /birthday-reservations] Query SQL:', query);
-      console.log('📋 [GET /birthday-reservations] Parâmetros:', params);
-      
-      // Debug: Verificar todas as reservas antes do filtro
-      const allReservationsResult = await pool.query(`
-        SELECT br.id, br.id_casa_evento, br.aniversariante_nome, br.created_at,
-               pg_typeof(br.id_casa_evento) as id_casa_evento_tipo
-        FROM birthday_reservations br
-        ORDER BY br.created_at DESC
-        LIMIT 10
-      `);
-      console.log('🔍 [GET /birthday-reservations] Últimas 10 reservas no banco:', allReservationsResult.rows);
-      
-      // Verificar especificamente se há reservas com id_casa_evento = 7
-      if (establishment_id) {
-        const establishmentIdNumber = typeof establishment_id === 'string' ? parseInt(establishment_id) : establishment_id;
-        
-        // Teste 1: Busca direta sem CAST
-        const testQuery1 = await pool.query(`
-          SELECT id, id_casa_evento, aniversariante_nome 
-          FROM birthday_reservations 
-          WHERE id_casa_evento = $1
-          LIMIT 5
-        `, [establishmentIdNumber]);
-        console.log(`🔍 [GET /birthday-reservations] Teste 1 (sem CAST, número): Reservas com id_casa_evento = ${establishmentIdNumber}:`, testQuery1.rows.length);
-        
-        // Teste 2: Busca com CAST
-        const testQuery2 = await pool.query(`
-          SELECT id, id_casa_evento, aniversariante_nome 
-          FROM birthday_reservations 
-          WHERE CAST(id_casa_evento AS INTEGER) = $1
-          LIMIT 5
-        `, [establishmentIdNumber]);
-        console.log(`🔍 [GET /birthday-reservations] Teste 2 (com CAST): Reservas com id_casa_evento = ${establishmentIdNumber}:`, testQuery2.rows.length);
-        
-        // Teste 3: Busca como string
-        const testQuery3 = await pool.query(`
-          SELECT id, id_casa_evento, aniversariante_nome 
-          FROM birthday_reservations 
-          WHERE id_casa_evento::text = $1
-          LIMIT 5
-        `, [String(establishmentIdNumber)]);
-        console.log(`🔍 [GET /birthday-reservations] Teste 3 (como string): Reservas com id_casa_evento = ${establishmentIdNumber}:`, testQuery3.rows.length);
-        
-        // Teste 4: Busca com LIKE (para ver se há algum problema de formatação)
-        const testQuery4 = await pool.query(`
-          SELECT id, id_casa_evento, aniversariante_nome 
-          FROM birthday_reservations 
-          WHERE id_casa_evento::text LIKE $1
-          LIMIT 5
-        `, [`%${establishmentIdNumber}%`]);
-        console.log(`🔍 [GET /birthday-reservations] Teste 4 (LIKE): Reservas com id_casa_evento contendo ${establishmentIdNumber}:`, testQuery4.rows.length);
-        
-        if (testQuery4.rows.length > 0) {
-          console.log('⚠️ [GET /birthday-reservations] ATENÇÃO: Encontradas reservas com LIKE:', testQuery4.rows);
-        }
-      }
-      
+
       const result = await pool.query(query, params);
       
       console.log(`✅ [GET /birthday-reservations] ${result.rows.length} reservas encontradas`);
@@ -873,10 +811,9 @@ module.exports = (pool) => {
    */
   router.get('/:id', async (req, res) => {
     const { id } = req.params;
-    const client = await pool.connect();
 
     try {
-      const rowsResult = await client.query(`
+      const rowsResult = await pool.query(`
         SELECT 
           br.id, br.user_id, br.aniversariante_nome,
           TO_CHAR(br.data_aniversario::date, 'YYYY-MM-DD') as data_aniversario,
@@ -907,8 +844,6 @@ module.exports = (pool) => {
     } catch (error) {
       console.error('Erro ao buscar reserva de aniversário:', error);
       res.status(500).json({ message: 'Erro ao buscar a reserva de aniversário.' });
-    } finally {
-      if (client) client.release();
     }
   });
 
@@ -956,9 +891,10 @@ module.exports = (pool) => {
       status
     } = req.body;
 
-    const client = await pool.connect();
+    let client;
 
     try {
+      client = await pool.connect();
       await client.query('BEGIN');
 
       let placeId = id_casa_evento;
@@ -1063,7 +999,7 @@ module.exports = (pool) => {
       });
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      if (client) await client.query('ROLLBACK').catch(() => {});
       console.error('Erro ao atualizar reserva de aniversário:', error);
       res.status(500).json({ message: 'Erro ao atualizar a reserva de aniversário.' });
     } finally {
@@ -1078,10 +1014,9 @@ module.exports = (pool) => {
    */
   router.delete('/:id', async (req, res) => {
     const { id } = req.params;
-    const client = await pool.connect();
 
     try {
-      const result = await client.query('DELETE FROM birthday_reservations WHERE id = $1', [id]);
+      const result = await pool.query('DELETE FROM birthday_reservations WHERE id = $1', [id]);
 
       if (result.rowCount === 0) {
         return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
@@ -1092,8 +1027,6 @@ module.exports = (pool) => {
     } catch (error) {
       console.error('Erro ao remover reserva de aniversário:', error);
       res.status(500).json({ message: 'Erro ao remover a reserva de aniversário.' });
-    } finally {
-      if (client) client.release();
     }
   });
 

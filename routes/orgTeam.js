@@ -4,6 +4,7 @@ const express = require('express');
 const authenticateToken = require('../middleware/auth');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const { requireAccountAdmin } = require('../tenancy/requireAccountAdmin');
+const { invalidateScopeCaches } = require('../tenancy/scopeCache');
 const billing = require('../billing/billingService');
 
 module.exports = (pool) => {
@@ -68,6 +69,7 @@ module.exports = (pool) => {
         req.body,
         req.user.id,
       );
+      invalidateScopeCaches();
       res.status(201).json({ success: true, data: membership });
     } catch (err) {
       res.status(400).json({ success: false, error: err.message });
@@ -87,6 +89,7 @@ module.exports = (pool) => {
         req.body,
         req.user.id,
       );
+      invalidateScopeCaches();
       res.json({ success: true, data: membership });
     } catch (err) {
       res.status(400).json({ success: false, error: err.message });

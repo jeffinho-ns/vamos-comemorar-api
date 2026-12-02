@@ -21,6 +21,7 @@ const {
   isCoordinatorEmail,
   loadCoordinatorPlaces,
 } = require('./coordinatorEstablishments');
+const { cachedByPool, buildUserCacheKey } = require('./scopeCache');
 
 const isAdminRole = (user) => {
   const role = String(user && user.role ? user.role : '')
@@ -135,6 +136,13 @@ async function loadUserScope(pool, user) {
   if (user.is_super_admin === true) {
     return { isAdmin: true, organizationIds: [], establishmentIds: [] };
   }
+
+  return cachedByPool(pool, 'tenantScope', buildUserCacheKey(user), () =>
+    loadUserScopeUncached(pool, user),
+  );
+}
+
+async function loadUserScopeUncached(pool, user) {
 
   let email = String(user.email || '').trim().toLowerCase();
   if (!email) {

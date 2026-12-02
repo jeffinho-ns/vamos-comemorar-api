@@ -6,6 +6,7 @@ const {
   canAccessOperationalEstablishment,
   sqlEstablishmentInScope,
 } = require('../tenancy/orgIsolation');
+const { invalidateScopeCaches } = require('../tenancy/scopeCache');
 
 /** Mesmas regras que `app/utils/establishmentAccessRules.ts` no frontend. */
 function normalizeDiacritics(s) {
@@ -419,6 +420,7 @@ module.exports = (pool) => {
         ]
       );
       
+      invalidateScopeCaches();
       res.status(201).json({
         success: true,
         data: withMenuAccess(result.rows[0]),
@@ -630,6 +632,7 @@ module.exports = (pool) => {
         );
       }
       
+      invalidateScopeCaches();
       res.json({
         success: true,
         data: withMenuAccess(result.rows[0]),
@@ -705,6 +708,7 @@ module.exports = (pool) => {
         ]
       );
       
+      invalidateScopeCaches();
       res.json({
         success: true,
         data: result.rows[0],

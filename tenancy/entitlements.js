@@ -13,6 +13,7 @@ const { loadUserScope } = require('./tenantScope');
 const { loadUepRbacAndMenuAccess } = require('./uepToRbacPermissions');
 const { ALLOWED_MENU_KEYS } = require('./menuAccess');
 const { BI_PAGE_KEYS } = require('./biMenuAccess');
+const { cachedByPool, buildUserCacheKey } = require('./scopeCache');
 
 const ALLOW_ALL = Object.freeze({ allowAll: true, modules: ['*'], permissions: ['*'] });
 
@@ -72,6 +73,13 @@ async function resolveEntitlements(pool, user) {
       biMenuAccess: [...BI_PAGE_KEYS],
     };
   }
+
+  return cachedByPool(pool, 'entitlements', buildUserCacheKey(user), () =>
+    resolveEntitlementsUncached(pool, user),
+  );
+}
+
+async function resolveEntitlementsUncached(pool, user) {
 
   const {
     permissions: uepPermissions,

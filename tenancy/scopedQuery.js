@@ -18,13 +18,17 @@ async function queryWithRlsContext(pool, ctx, text, params) {
   let client;
   try {
     client = await pool.connect();
-    await client.query('BEGIN');
+    // Combina BEGIN + set_config em um único round-trip de rede para reduzir
+    // latência e tempo de retenção das 12 conexões do pool.
     if (ctx.isAdmin) {
-      await client.query(`SELECT set_config('app.bypass_rls', 'on', true)`);
-    } else if (ctx.organizationId) {
-      await client.query(`SELECT set_config('app.current_org', $1, true)`, [
-        String(ctx.organizationId),
-      ]);
+      await client.query(`BEGIN; SELECT set_config('app.bypass_rls', 'on', true)`);
+    } else {
+      const orgId = Number(ctx.organizationId);
+      if (Number.isInteger(orgId) && orgId > 0) {
+        await client.query(`BEGIN; SELECT set_config('app.current_org', '${orgId}', true)`);
+      } else {
+        await client.query('BEGIN');
+      }
     }
     const result = await client.query(text, params);
     await client.query('COMMIT');

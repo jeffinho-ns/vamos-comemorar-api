@@ -321,10 +321,9 @@ async (req, res) => {
     // Rota para listar todos os lugares
 // Rota para listar todos os lugares
 router.get('/', optionalAuth, async (req, res) => {
-    let client;
     try {
-      client = await pool.connect();
-      // Uma conexão, queries em série (client pg não suporta paralelo na mesma conexão).
+      // Sem pool.connect() dedicado: evita checkout aninhado com loadListFilterForRequest
+      // e libera conexões do pool imediatamente a cada SELECT.
       const {
         shouldReadFromEstablishments,
         listPlacesFromEstablishments,
@@ -336,8 +335,8 @@ router.get('/', optionalAuth, async (req, res) => {
       // Estabelecimentos arquivados no Super Admin não aparecem em nenhuma listagem.
       // enabled_modules: NULL só para casa legado sem tenant; org SaaS usa o contrato da empresa.
       const placesResult = shouldReadFromEstablishments()
-        ? { rows: await listPlacesFromEstablishments(client, listFilter) }
-        : await client.query(
+        ? { rows: await listPlacesFromEstablishments(pool, listFilter) }
+        : await pool.query(
             `
           SELECT 
             p.id, p.slug, p.name, p.email, p.description, p.logo, p.street, p.number, 
@@ -358,16 +357,27 @@ router.get('/', optionalAuth, async (req, res) => {
         `,
             isolation.params,
           );
-      const commoditiesResult = await client.query(`
-          SELECT 
-            place_id, id, icon, color, name, description 
-          FROM commodities
-        `);
-      const photosResult = await client.query(`
-          SELECT 
-            place_id, id, photo, type, url 
-          FROM photos
-        `);
+
+      const placeIds = placesResult.rows
+        .map((p) => Number(p.id))
+        .filter((n) => Number.isFinite(n) && n > 0);
+
+      const [commoditiesResult, photosResult] = placeIds.length
+        ? await Promise.all([
+            pool.query(
+              `SELECT place_id, id, icon, color, name, description
+                 FROM commodities
+                WHERE place_id = ANY($1::int[])`,
+              [placeIds],
+            ),
+            pool.query(
+              `SELECT place_id, id, photo, type, url
+                 FROM photos
+                WHERE place_id = ANY($1::int[])`,
+              [placeIds],
+            ),
+          ])
+        : [{ rows: [] }, { rows: [] }];
 
       const commoditiesByPlace = new Map();
       for (const row of commoditiesResult.rows) {
@@ -395,17 +405,13 @@ router.get('/', optionalAuth, async (req, res) => {
     } catch (error) {
       console.error('Erro ao listar locais:', error);
       res.status(500).json({ error: 'Erro ao listar locais' });
-    } finally {
-      if (client) client.release();
     }
   });
 
   
 // Rota para buscar um lugar por ID
 router.get('/:id', optionalAuth, async (req, res) => {
-    let client;
     try {
-      client = await pool.connect();
       const { id } = req.params;
 
       // Admin autenticado: só casas da própria org (público anônimo continua ok para vitrine).
@@ -422,9 +428,9 @@ router.get('/:id', optionalAuth, async (req, res) => {
       } = require('../services/establishmentLegacyAdapter');
 
       const placeRow = shouldReadFromEstablishments()
-        ? await getPlaceFromEstablishments(client, id)
+        ? await getPlaceFromEstablishments(pool, id)
         : (
-            await client.query(`
+            await pool.query(`
         SELECT 
           id, slug, name, email, description, logo, street, number, 
           latitude, longitude, status, visible 
@@ -437,32 +443,29 @@ router.get('/:id', optionalAuth, async (req, res) => {
         return res.status(404).json({ error: 'Lugar não encontrado' });
       }
 
-      const placeResult = { rows: [placeRow] };
-
-      const commoditiesResult = await client.query(`
-        SELECT 
-          place_id, id, icon, color, name, description 
-        FROM commodities
-        WHERE place_id = $1
-      `, [id]);
-
-      const photosResult = await client.query(`
-        SELECT 
-          place_id, id, photo, type, url 
-        FROM photos
-        WHERE place_id = $1
-      `, [id]);
+      const [commoditiesResult, photosResult] = await Promise.all([
+        pool.query(
+          `SELECT place_id, id, icon, color, name, description
+             FROM commodities
+            WHERE place_id = $1`,
+          [id],
+        ),
+        pool.query(
+          `SELECT place_id, id, photo, type, url
+             FROM photos
+            WHERE place_id = $1`,
+          [id],
+        ),
+      ]);
 
       res.json({
-        place: placeResult.rows[0],
+        place: placeRow,
         commodities: commoditiesResult.rows,
         photos: photosResult.rows,
       });
     } catch (error) {
       console.error('Erro ao buscar lugar:', error);
       res.status(500).json({ error: 'Erro ao buscar lugar' });
-    } finally {
-      if (client) client.release();
     }
   });
   

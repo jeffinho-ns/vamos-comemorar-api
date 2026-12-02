@@ -385,6 +385,7 @@ async function hasMessageWithWameId(pool, conversationId, wameMessageId) {
           raw_payload->>'wame_message_id' = $2
           OR raw_payload->'entry'->0->'changes'->0->'value'->'messages'->0->>'id' = $2
         )
+      ORDER BY created_at DESC
       LIMIT 1`,
     [conversationId, wameMessageId]
   );
@@ -844,12 +845,26 @@ async function countConversationsByEstablishment(pool, options = {}) {
 
 async function listMessages(pool, conversationId, limit = 500) {
   // CRÍTICO: pega as N mensagens MAIS RECENTES (DESC) e devolve em ordem cronológica (ASC).
-  // Antes era ORDER BY created_at ASC LIMIT 300, o que retornava as mais ANTIGAS
-  // — mensagens novas sumiam quando a conversa passava de 300 trocas.
+  // Projeta apenas metadados escalares de entrega de raw_payload para não trafegar MBs
+  // de webhooks brutos da Meta/Wame a cada atualização do inbox.
   const r = await pool.query(
     `SELECT id, direction, body, intent, suggested_reply, message_type, media_url, media_mime, raw_payload, created_at
        FROM (
-         SELECT id, direction, body, intent, suggested_reply, message_type, media_url, media_mime, raw_payload, created_at
+         SELECT id, direction, body, intent, suggested_reply, message_type, media_url, media_mime,
+                CASE
+                  WHEN direction = 'outbound'
+                       AND raw_payload IS NOT NULL
+                       AND jsonb_typeof(raw_payload) = 'object' THEN
+                    jsonb_strip_nulls(jsonb_build_object(
+                      'source', raw_payload->'source',
+                      'queued', raw_payload->'queued',
+                      'mode', raw_payload->'mode',
+                      'delivery_status', raw_payload->'delivery_status',
+                      'meta_message_id', raw_payload->'meta_message_id'
+                    ))
+                  ELSE NULL
+                END AS raw_payload,
+                created_at
            FROM whatsapp_messages
           WHERE conversation_id = $1
           ORDER BY created_at DESC, id DESC
