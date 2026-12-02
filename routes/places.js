@@ -69,8 +69,9 @@ router.post('/',upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', 
         })) : [];
 
         // Iniciar transação com o banco de dados
-        const client = await pool.connect();
+        let client;
         try {
+            client = await pool.connect();
             await client.query('BEGIN');
 
             // Inserir dados do lugar ('place')
@@ -110,11 +111,11 @@ router.post('/',upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', 
             await client.query('COMMIT');
             res.status(201).json({ message: "Place criado com sucesso", placeId });
         } catch (error) {
-            await client.query('ROLLBACK');
+            if (client) await client.query('ROLLBACK').catch(() => {});
             console.error("Erro ao processar place:", error);
             res.status(500).json({ error: "Erro ao salvar o place no banco de dados" });
         } finally {
-            client.release();
+            if (client) client.release();
         }
     }
 );
@@ -138,8 +139,9 @@ router.patch('/:id', authenticateToken, async (req, res) => {
         return res.status(400).json({ error: 'Informe o endereço ou o nome do estabelecimento.' });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+        client = await pool.connect();
         await client.query('BEGIN');
         await client.query(
             `UPDATE places
@@ -177,11 +179,11 @@ router.patch('/:id', authenticateToken, async (req, res) => {
             address: fields.formatted,
         });
     } catch (error) {
-        await client.query('ROLLBACK');
+        if (client) await client.query('ROLLBACK').catch(() => {});
         console.error('Erro ao atualizar endereço do place:', error);
         return res.status(500).json({ error: 'Erro ao atualizar o estabelecimento.' });
     } finally {
-        client.release();
+        if (client) client.release();
     }
 });
 
@@ -223,8 +225,9 @@ async (req, res) => {
     })) : [];
 
     // Iniciar transação com o banco de dados
-    const client = await pool.connect();
+    let client;
     try {
+        client = await pool.connect();
         await client.query('BEGIN');
 
         // Atualizar dados do lugar ('place')
@@ -298,11 +301,11 @@ async (req, res) => {
 
         res.status(200).json({ message: "Place atualizado com sucesso", place: result });
     } catch (error) {
-        await client.query('ROLLBACK');
+        if (client) await client.query('ROLLBACK').catch(() => {});
         console.error("Erro ao atualizar place:", error);
         res.status(500).json({ error: "Erro ao atualizar o place no banco de dados" });
     } finally {
-        client.release();
+        if (client) client.release();
     }
 }
 );
@@ -318,8 +321,9 @@ async (req, res) => {
     // Rota para listar todos os lugares
 // Rota para listar todos os lugares
 router.get('/', optionalAuth, async (req, res) => {
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       // Uma conexão, queries em série (client pg não suporta paralelo na mesma conexão).
       const {
         shouldReadFromEstablishments,
@@ -392,15 +396,16 @@ router.get('/', optionalAuth, async (req, res) => {
       console.error('Erro ao listar locais:', error);
       res.status(500).json({ error: 'Erro ao listar locais' });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   });
 
   
 // Rota para buscar um lugar por ID
 router.get('/:id', optionalAuth, async (req, res) => {
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       const { id } = req.params;
 
       // Admin autenticado: só casas da própria org (público anônimo continua ok para vitrine).
@@ -457,7 +462,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
       console.error('Erro ao buscar lugar:', error);
       res.status(500).json({ error: 'Erro ao buscar lugar' });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   });
   
@@ -473,8 +478,9 @@ router.delete('/:id', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Lugar não encontrado' });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+        client = await pool.connect();
         await client.query('BEGIN');
 
         // Excluir commodities relacionadas
@@ -490,11 +496,11 @@ router.delete('/:id', authenticateToken, async (req, res) => {
         await client.query('COMMIT');
         res.status(200).json({ message: "Place excluído com sucesso" });
     } catch (error) {
-        await client.query('ROLLBACK');
+        if (client) await client.query('ROLLBACK').catch(() => {});
         console.error("Erro ao excluir place:", error);
         res.status(500).json({ error: "Erro ao excluir o place" });
     } finally {
-        client.release();
+        if (client) client.release();
     }
 });
 

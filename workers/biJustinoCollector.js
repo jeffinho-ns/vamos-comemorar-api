@@ -7,8 +7,9 @@ const { coletarAbertura } = require('../services/biJustino/bootstrapColeta');
 const { coletarEspelho } = require('../services/biJustino/espelho/coletor');
 const { chavesSemCopia } = require('../services/biJustino/espelho/leitura');
 
-const INTERVALO_MS = Number(process.env.BI_JUSTINO_COLETOR_MS || 5 * 60 * 1000);
-const ATRASO_MS = Number(process.env.BI_JUSTINO_COLETOR_ATRASO_MS || 15000);
+// Default 15 min: ciclo de 5 min saturava o pool Postgres e derrubava a API em produção.
+const INTERVALO_MS = Number(process.env.BI_JUSTINO_COLETOR_MS || 15 * 60 * 1000);
+const ATRASO_MS = Number(process.env.BI_JUSTINO_COLETOR_ATRASO_MS || 45000);
 const ESPELHO_LENTO_MS = Number(process.env.BI_JUSTINO_ESPELHO_LENTO_MS || 60 * 60 * 1000);
 
 let timer = null;

@@ -15,8 +15,9 @@ const { targetsRlsScopedTable } = require('./rlsTables');
  * @param {any[]} params
  */
 async function queryWithRlsContext(pool, ctx, text, params) {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     if (ctx.isAdmin) {
       await client.query(`SELECT set_config('app.bypass_rls', 'on', true)`);
@@ -29,10 +30,10 @@ async function queryWithRlsContext(pool, ctx, text, params) {
     await client.query('COMMIT');
     return result;
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    if (client) await client.query('ROLLBACK').catch(() => {});
     throw err;
   } finally {
-    client.release();
+    if (client) client.release();
   }
 }
 

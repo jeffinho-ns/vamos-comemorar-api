@@ -1,5 +1,9 @@
 // server.js CORRIGIDO E SIMPLIFICADO
 
+require('dotenv').config();
+// Antes de qualquer rota/pool: timeout do Postgres não pode derrubar o processo.
+require('./utils/processGuards').installProcessGuards();
+
 const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
@@ -9,7 +13,6 @@ const path = require('path');
 const passport = require('passport');
 const http = require('http');
 const { Server } = require("socket.io");
-require("dotenv").config();
 
 // Configuração baseada no ambiente
 const isDevelopment = process.env.NODE_ENV !== 'production';
