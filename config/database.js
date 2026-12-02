@@ -6,13 +6,14 @@ const { requireDatabaseUrl } = require('./resolveDatabaseUrl');
 const connectionString = requireDatabaseUrl();
 const isLocalDatabase = /localhost|127\.0\.0\.1/i.test(connectionString);
 
+// Pool moderado: 20+ conexões + coletor pesado piorava contenção no Postgres.
 const poolMax = Math.min(
-  Math.max(Number(process.env.PG_POOL_MAX || 20), 5),
-  40
+  Math.max(Number(process.env.PG_POOL_MAX || 12), 5),
+  25
 );
 const poolConnectTimeout = Math.min(
-  Math.max(Number(process.env.PG_POOL_CONNECTION_TIMEOUT_MS || 30000), 5000),
-  60000
+  Math.max(Number(process.env.PG_POOL_CONNECTION_TIMEOUT_MS || 15000), 5000),
+  30000
 );
 
 const pool = new Pool({

@@ -9,12 +9,14 @@ const { chavesSemCopia } = require('../services/biJustino/espelho/leitura');
 
 // Default 15 min: ciclo de 5 min saturava o pool Postgres e derrubava a API em produção.
 const INTERVALO_MS = Number(process.env.BI_JUSTINO_COLETOR_MS || 15 * 60 * 1000);
-const ATRASO_MS = Number(process.env.BI_JUSTINO_COLETOR_ATRASO_MS || 45000);
+// Espera pós-boot maior para login/admin não competir com a 1ª coleta.
+const ATRASO_MS = Number(process.env.BI_JUSTINO_COLETOR_ATRASO_MS || 3 * 60 * 1000);
 const ESPELHO_LENTO_MS = Number(process.env.BI_JUSTINO_ESPELHO_LENTO_MS || 60 * 60 * 1000);
 
 let timer = null;
 let rodando = false;
-let ultimoEspelhoLento = 0;
+// Começa "agora" para NÃO rodar modo lento na 1ª coleta após deploy (causava login de ~20s).
+let ultimoEspelhoLento = Date.now();
 
 /**
  * Espelho da planilha: o que falta no banco vem inteiro; o que muda no dia vem a cada ciclo;
