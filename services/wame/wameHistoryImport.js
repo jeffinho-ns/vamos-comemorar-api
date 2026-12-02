@@ -21,15 +21,31 @@ function messageTimestamp(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+const HISTORY_MEDIA_LABELS = {
+  image: '📷 Foto',
+  media_placeholder: '📎 Mídia',
+  sticker: 'Figurinha',
+  audio: 'Áudio',
+  voice: 'Áudio',
+  video: 'Vídeo',
+  document: 'Documento',
+  reaction: 'Reação',
+  location: 'Localização',
+  contacts: 'Contato',
+};
+
 function messageBody(message) {
   const text = message?.text;
   if (typeof text === 'string' && text.trim()) return text.trim().slice(0, 4000);
   if (text && typeof text.body === 'string' && text.body.trim()) {
     return text.body.trim().slice(0, 4000);
   }
-  const type = String(message?.type || '').trim();
+  if (message?.image?.caption && String(message.image.caption).trim()) {
+    return String(message.image.caption).trim().slice(0, 4000);
+  }
+  const type = String(message?.type || '').trim().toLowerCase();
   if (!type || type === 'text') return '';
-  return `[${type}]`;
+  return HISTORY_MEDIA_LABELS[type] || `[${type}]`;
 }
 
 function contactName(chat, phone) {

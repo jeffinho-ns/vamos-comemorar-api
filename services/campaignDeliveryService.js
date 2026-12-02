@@ -76,6 +76,17 @@ function sanitizeTemplateParameterText(value) {
     .trim();
 }
 
+/** Inbound importado (Wame/histórico Meta) não abre janela Cloud API. */
+const SESSION_WINDOW_INBOUND_SQL = `
+  m.direction = 'inbound'
+  AND m.created_at > NOW() - INTERVAL '${SESSION_WINDOW_HOURS} hours'
+  AND COALESCE(m.intent, '') <> 'WAME_HISTORY'
+  AND COALESCE(m.raw_payload->>'source', '') NOT IN (
+    'wame_coexistence_history',
+    'wame_history'
+  )
+`;
+
 async function isWithinSessionWindow(pool, waId, options = {}) {
   if (!pool) return false;
 
@@ -85,8 +96,7 @@ async function isWithinSessionWindow(pool, waId, options = {}) {
       `SELECT 1
          FROM whatsapp_messages m
         WHERE m.conversation_id = $1
-          AND m.direction = 'inbound'
-          AND m.created_at > NOW() - INTERVAL '${SESSION_WINDOW_HOURS} hours'
+          AND ${SESSION_WINDOW_INBOUND_SQL}
         LIMIT 1`,
       [conversationId]
     );
@@ -107,8 +117,7 @@ async function isWithinSessionWindow(pool, waId, options = {}) {
        FROM whatsapp_conversations cv
        JOIN whatsapp_messages m ON m.conversation_id = cv.id
       WHERE cv.wa_id = ANY($1::text[])
-        AND m.direction = 'inbound'
-        AND m.created_at > NOW() - INTERVAL '${SESSION_WINDOW_HOURS} hours'
+        AND ${SESSION_WINDOW_INBOUND_SQL}
       LIMIT 1`,
     [candidates]
   );
@@ -129,23 +138,31 @@ function formatSaoPauloShort(value) {
 
 async function closedWindowMessage(pool, conversationId) {
   const id = Number(conversationId);
+  const tip =
+    'Histórico antigo e mensagens mandadas pelo celular da casa não abrem essa janela. ' +
+    'Peça um "oi" novo do cliente e responda em seguida pelo painel, ou continue pelo WhatsApp Business no celular.';
   if (!pool || !Number.isFinite(id) || id <= 0) {
-    return 'O cliente não falou nas últimas 24 horas. A Meta só deixa o painel responder dentro desse prazo. Pelo celular do estabelecimento a resposta sai.';
+    return `O cliente não falou nas últimas 24 horas. A Meta só libera texto livre no painel dentro desse prazo. ${tip}`;
   }
   const result = await pool.query(
     `SELECT created_at
        FROM whatsapp_messages
       WHERE conversation_id = $1
         AND direction = 'inbound'
+        AND COALESCE(intent, '') <> 'WAME_HISTORY'
+        AND COALESCE(raw_payload->>'source', '') NOT IN (
+          'wame_coexistence_history',
+          'wame_history'
+        )
       ORDER BY created_at DESC
       LIMIT 1`,
     [id]
   );
   const when = formatSaoPauloShort(result.rows[0]?.created_at);
   if (!when) {
-    return 'Não há mensagem deste cliente nas últimas 24 horas. A Meta só deixa o painel responder dentro desse prazo. Pelo celular do estabelecimento a resposta sai.';
+    return `Ainda não há mensagem nova deste cliente depois da conexão com a Meta. ${tip}`;
   }
-  return `O cliente falou pela última vez em ${when}. Já passou de 24 horas, então a Meta não deixa o painel enviar texto. A resposta sai pelo celular do estabelecimento.`;
+  return `O cliente falou pela última vez em ${when}. Já passou de 24 horas, então a Meta bloqueia texto livre no painel. ${tip}`;
 }
 
 /**

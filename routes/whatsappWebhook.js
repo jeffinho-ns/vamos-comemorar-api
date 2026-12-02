@@ -140,12 +140,19 @@ module.exports = (pool, app) => {
     const { scopeCustomerWaId, toLineContext } = require('../services/whatsapp/whatsappPhoneLineService');
     const { runWithWhatsappLine } = require('../services/whatsapp/whatsappLineContext');
     const lineContext = toLineContext(phoneLine);
-    const waId = customerWaId
-      ? scopeCustomerWaId(
-          customerWaId,
-          lineContext?.phoneNumberId || null,
-          process.env.WHATSAPP_PHONE_NUMBER_ID,
-        )
+    // Linha Meta da casa: mantém wa_id simples (igual histórico/eco do celular).
+    // Prefixo waba: só quando não há establishment_id na linha.
+    const customerDigits = customerWaId
+      ? String(customerWaId).replace(/\D/g, '')
+      : '';
+    const waId = customerDigits
+      ? lineContext?.establishmentId
+        ? customerDigits
+        : scopeCustomerWaId(
+            customerDigits,
+            lineContext?.phoneNumberId || null,
+            process.env.WHATSAPP_PHONE_NUMBER_ID,
+          )
       : null;
     const pinnedEstablishmentId = lineContext?.establishmentId || null;
     if (pinnedEstablishmentId) {

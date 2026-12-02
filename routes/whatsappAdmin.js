@@ -853,18 +853,6 @@ module.exports = (pool, app) => {
         return res.status(403).json({ message: 'Acesso negado para este estabelecimento' });
       }
 
-      const inSessionWindow = await isWithinSessionWindow(pool, conv.wa_id, {
-        conversationId: conv.id,
-        normalizedWaId: normalizedTo,
-        alternateWaId: rawWaId,
-      });
-      if (!inSessionWindow) {
-        return res.status(400).json({
-          code: 'OUTSIDE_24H_WINDOW',
-          message: await closedWindowMessage(pool, conv.id),
-        });
-      }
-
       // Envio pelo painel = atendimento humano: pausa a IA para não haver resposta dupla.
       let sendResult;
       let sentViaWame = false;
@@ -876,6 +864,20 @@ module.exports = (pool, app) => {
           lineContext = toLineContext(await findActiveByEstablishmentId(pool, conv.establishment_id));
         } catch (lineError) {
           console.warn('[whatsappAdmin] linha da casa indisponível:', lineError.message);
+        }
+        const hasMetaLine = Boolean(lineContext?.phoneNumberId);
+        const inSessionWindow = await isWithinSessionWindow(pool, conv.wa_id, {
+          conversationId: conv.id,
+          normalizedWaId: normalizedTo,
+          alternateWaId: rawWaId,
+        });
+        // Sem linha Meta: pré-checagem local (Wame). Com linha Meta, a Cloud API
+        // é a fonte da verdade — histórico/eco do celular não abrem a janela.
+        if (!inSessionWindow && !hasMetaLine) {
+          return res.status(400).json({
+            code: 'OUTSIDE_24H_WINDOW',
+            message: await closedWindowMessage(pool, conv.id),
+          });
         }
         const { loadWameSendContext } = require('../services/wame/wameSendContext');
         const wameSend = await loadWameSendContext(pool, {
@@ -898,6 +900,19 @@ module.exports = (pool, app) => {
             )
         );
       } catch (sendError) {
+        const metaCode = Number(
+          sendError?.responseBody?.error?.code || sendError?.code || 0,
+        );
+        if (
+          metaCode === 131047 ||
+          metaCode === 131026 ||
+          /janela de atendimento de 24h/i.test(String(sendError?.message || ''))
+        ) {
+          return res.status(400).json({
+            code: 'OUTSIDE_24H_WINDOW',
+            message: await closedWindowMessage(pool, conv.id),
+          });
+        }
         if (!isWhatsAppTransientError(sendError)) {
           throw sendError;
         }
@@ -1023,12 +1038,20 @@ module.exports = (pool, app) => {
           return res.status(403).json({ message: 'Acesso negado para este estabelecimento' });
         }
 
+        const { findActiveByEstablishmentId, toLineContext } = require('../services/whatsapp/whatsappPhoneLineService');
+        let lineContext = null;
+        try {
+          lineContext = toLineContext(await findActiveByEstablishmentId(pool, conv.establishment_id));
+        } catch (lineError) {
+          console.warn('[whatsappAdmin] linha da casa indisponível (imagem):', lineError.message);
+        }
+        const hasMetaLine = Boolean(lineContext?.phoneNumberId);
         const inSessionWindow = await isWithinSessionWindow(pool, conv.wa_id, {
           conversationId: conv.id,
           normalizedWaId: normalizedTo,
           alternateWaId: rawWaId,
         });
-        if (!inSessionWindow) {
+        if (!inSessionWindow && !hasMetaLine) {
           return res.status(400).json({
             code: 'OUTSIDE_24H_WINDOW',
             message: await closedWindowMessage(pool, conv.id),
@@ -1042,7 +1065,28 @@ module.exports = (pool, app) => {
         });
         const secureUrl = uploaded.secureUrl;
 
-        const sendResult = await sendImage(normalizedTo, { link: secureUrl, caption });
+        const { runWithWhatsappLine } = require('../services/whatsapp/whatsappLineContext');
+        let sendResult;
+        try {
+          sendResult = await runWithWhatsappLine(lineContext, () =>
+            sendImage(normalizedTo, { link: secureUrl, caption }),
+          );
+        } catch (sendError) {
+          const metaCode = Number(
+            sendError?.responseBody?.error?.code || sendError?.code || 0,
+          );
+          if (
+            metaCode === 131047 ||
+            metaCode === 131026 ||
+            /janela de atendimento de 24h/i.test(String(sendError?.message || ''))
+          ) {
+            return res.status(400).json({
+              code: 'OUTSIDE_24H_WINDOW',
+              message: await closedWindowMessage(pool, conv.id),
+            });
+          }
+          throw sendError;
+        }
 
         const saved = await inbox.insertMessage(pool, {
           conversationId: conv.id,

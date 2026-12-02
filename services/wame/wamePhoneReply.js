@@ -30,6 +30,19 @@ function isPhoneReply(payload) {
   return message.from_me === true || message.fromMe === true;
 }
 
+const ECHO_MEDIA_LABELS = {
+  image: '📷 Foto',
+  media_placeholder: '📎 Mídia',
+  sticker: 'Figurinha',
+  audio: 'Áudio',
+  voice: 'Áudio',
+  video: 'Vídeo',
+  document: 'Documento',
+  reaction: 'Reação',
+  location: 'Localização',
+  contacts: 'Contato',
+};
+
 function replyBody(message) {
   if (!message) return '';
   if (typeof message.text === 'string' && message.text.trim()) return message.text.trim();
@@ -37,9 +50,9 @@ function replyBody(message) {
   if (message.image?.caption && String(message.image.caption).trim()) {
     return String(message.image.caption).trim();
   }
-  const type = String(message.type || '').trim();
+  const type = String(message.type || '').trim().toLowerCase();
   if (!type || type === 'text') return '';
-  return `[${type}]`;
+  return ECHO_MEDIA_LABELS[type] || `[${type}]`;
 }
 
 function customerWaId(payload) {
