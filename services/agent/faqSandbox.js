@@ -8,10 +8,14 @@ const {
   loadRelevantFaqsForEstablishment,
   selectDirectFaqEntries,
 } = require('./faqPrefetchService');
-const { executeFaqInstruction } = require('./faqInstructionReply');
 const {
+  executeFaqInstruction,
+  composeFaqReferenceReply,
+} = require('./faqInstructionReply');
+const {
+  analyzeFaqAnswer,
   customerFacingFaqText,
-  shouldExecuteAsInstruction,
+  detectConversationWeekday,
 } = require('./faqAnswerRole');
 const { loadActiveAssets } = require('../flyer/flyerService');
 const { looksLikeHousePhotoAsk, selectAssets, mapArtForSend } = require('../flyer/flyerAssetCatalog');
@@ -156,28 +160,62 @@ async function runFaqReadTest(pool, input = {}) {
   }
 
   const selected = selectDirectFaqEntries(grounded, customerText, { focusTopic, topicHints });
-  const instructionCards = selected.filter((entry) => shouldExecuteAsInstruction(entry.answer));
-  const instructionOnly = selected.length > 0 && instructionCards.length === selected.length;
+  const focusWeekday = detectConversationWeekday({
+    userText: customerText,
+    history,
+    focusIso: String(input.simulatedDate || '').trim(),
+  });
+  const analyzedSelected = selected.map((entry) => ({
+    entry,
+    analysis: analyzeFaqAnswer(entry.answer),
+  }));
+  const instructionCards = analyzedSelected
+    .filter((item) => item.analysis.role === 'instruction')
+    .map((item) => item.entry);
+  const instructionOnly =
+    analyzedSelected.length > 0 && instructionCards.length === analyzedSelected.length;
+  const needsReferenceAi =
+    !instructionOnly && analyzedSelected.some((item) => item.analysis.needsAi);
+
   let composed;
+  let answerRole = 'reply';
   if (instructionOnly) {
+    answerRole = 'instruction';
     composed = await executeFaqInstruction({
       cards: instructionCards,
       userText: question,
       history,
       establishmentName: '',
+      focusWeekday,
+      pool,
+      establishmentId,
+    });
+  } else if (needsReferenceAi) {
+    answerRole = 'reference';
+    const referenceCards = analyzedSelected
+      .filter((item) => item.analysis.role !== 'instruction')
+      .map((item) => item.entry);
+    composed = await composeFaqReferenceReply({
+      cards: referenceCards.length ? referenceCards : selected,
+      userText: question,
+      history,
+      establishmentName: '',
+      focusWeekday,
       pool,
       establishmentId,
     });
   } else if (selected.length) {
+    answerRole = 'reply';
     composed = {
-      text: selected
-        .filter((entry) => !shouldExecuteAsInstruction(entry.answer))
-        .map((entry) => customerFacingFaqText(entry.answer))
+      text: analyzedSelected
+        .filter((item) => item.analysis.canSendDirectly)
+        .map((item) => customerFacingFaqText(item.entry.answer))
         .filter(Boolean)
         .join('\n\n'),
       usedModel: false,
     };
   } else {
+    answerRole = 'reference';
     // Assunto só no corpo da ficha (ex.: feijoada dentro de "Informações de domingo"):
     // no WhatsApp a Sol monta a frase com a IA a partir dessas fichas.
     composed = await composeFromFaqBody({ question, grounded, history, pool, establishmentId });
@@ -193,6 +231,7 @@ async function runFaqReadTest(pool, input = {}) {
       usedModel: false,
       verbatim: false,
       instruction: false,
+      role: answerRole,
     };
   }
 
@@ -202,8 +241,10 @@ async function runFaqReadTest(pool, input = {}) {
     readFocus: reading.readFocus && !CONFIRM_LATER.test(reply),
     informational,
     usedModel: composed.usedModel,
-    verbatim: !instructionOnly && !composed.usedModel,
+    verbatim: answerRole === 'reply' && !composed.usedModel,
     instruction: instructionOnly,
+    reference: answerRole === 'reference',
+    role: answerRole,
   };
 }
 

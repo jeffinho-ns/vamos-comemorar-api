@@ -24,9 +24,14 @@ const {
   buildFaqKnowledgeBlock,
   selectDirectFaqEntries,
 } = require('./faqPrefetchService');
-const { executeFaqInstruction } = require('./faqInstructionReply');
 const {
+  executeFaqInstruction,
+  composeFaqReferenceReply,
+} = require('./faqInstructionReply');
+const {
+  analyzeFaqAnswer,
   customerFacingFaqText,
+  detectConversationWeekday,
   fallbackInstructionReply,
   shouldExecuteAsInstruction,
 } = require('./faqAnswerRole');
@@ -1537,25 +1542,61 @@ async function tryFaqFirstReply({
   const selectedFaqs = selectDirectFaqEntries(faqEntries, userText, {
     topicHints: selectionTopics,
   });
-  const instructionCards = selectedFaqs.filter((entry) => shouldExecuteAsInstruction(entry.answer));
-  const instructionOnly = selectedFaqs.length > 0 && instructionCards.length === selectedFaqs.length;
-  const composed = instructionOnly
-    ? await executeFaqInstruction({
-        cards: instructionCards,
-        userText,
-        history: messageHistory,
-        establishmentName: context.lockedEstablishmentName,
-        pool,
-        establishmentId,
-      })
-    : {
-        text: selectedFaqs
-          .filter((entry) => !shouldExecuteAsInstruction(entry.answer))
-          .map((entry) => customerFacingFaqText(entry.answer))
-          .filter(Boolean)
-          .join('\n\n'),
-        usedModel: false,
-      };
+  const focusWeekday = detectConversationWeekday({
+    userText,
+    history: messageHistory,
+    workingState: funnelState,
+    focusIso: focusDate?.iso || programIso || '',
+  });
+  const analyzedSelected = selectedFaqs.map((entry) => ({
+    entry,
+    analysis: analyzeFaqAnswer(entry.answer),
+  }));
+  const instructionCards = analyzedSelected
+    .filter((item) => item.analysis.role === 'instruction')
+    .map((item) => item.entry);
+  const instructionOnly =
+    analyzedSelected.length > 0 && instructionCards.length === analyzedSelected.length;
+  const needsReferenceAi =
+    !instructionOnly &&
+    analyzedSelected.some((item) => item.analysis.needsAi);
+
+  let composed;
+  if (instructionOnly) {
+    composed = await executeFaqInstruction({
+      cards: instructionCards,
+      userText,
+      history: messageHistory,
+      establishmentName: context.lockedEstablishmentName,
+      workingState: funnelState,
+      focusWeekday,
+      pool,
+      establishmentId,
+    });
+  } else if (needsReferenceAi) {
+    const referenceCards = analyzedSelected
+      .filter((item) => item.analysis.role !== 'instruction')
+      .map((item) => item.entry);
+    composed = await composeFaqReferenceReply({
+      cards: referenceCards.length ? referenceCards : selectedFaqs,
+      userText,
+      history: messageHistory,
+      establishmentName: context.lockedEstablishmentName,
+      workingState: funnelState,
+      focusWeekday,
+      pool,
+      establishmentId,
+    });
+  } else {
+    composed = {
+      text: analyzedSelected
+        .filter((item) => item.analysis.canSendDirectly)
+        .map((item) => customerFacingFaqText(item.entry.answer))
+        .filter(Boolean)
+        .join('\n\n'),
+      usedModel: false,
+    };
+  }
   const replyText = String(composed.text || '').trim();
   if (!replyText) return null;
 
@@ -1566,7 +1607,11 @@ async function tryFaqFirstReply({
 
   if (!composed.usedModel) {
     await recordZeroTokenPath(pool, {
-      path: instructionOnly ? 'faq_instruction' : 'faq_direct',
+      path: instructionOnly
+        ? 'faq_instruction'
+        : needsReferenceAi
+          ? 'faq_reference_fallback'
+          : 'faq_direct',
       meta: {
         topic: answeredTopic,
         topics: topicHints,
@@ -1576,7 +1621,7 @@ async function tryFaqFirstReply({
   }
 
   const skipPull =
-    shouldSkipSalesPull(topicHints) ||
+    shouldSkipSalesPull(topicHints, funnelState) ||
     looksLikeEventTicketQuestion(userText) ||
     String(answeredTopic || '') === 'reveillon';
 
@@ -1592,7 +1637,8 @@ async function tryFaqFirstReply({
     preReservationResult: null,
     guestListLink: null,
     faqFirst: true,
-    faqDirect: true,
+    faqDirect: !instructionOnly && !needsReferenceAi && !composed.usedModel,
+    faqReference: needsReferenceAi,
     faqInstruction: instructionOnly,
   };
 }

@@ -72,13 +72,22 @@ function keepFunnelState(memoryState, establishmentId, dayProgram) {
   };
 }
 
-function shouldSkipSalesPull(topicHints = []) {
+function shouldSkipSalesPull(topicHints = [], workingState = null) {
   const topics = topicHints || [];
-  return (
-    topics.includes('eventos_corporativos') ||
-    topics.includes('reveillon') ||
-    topics.includes('valores_entrada')
-  );
+  if (topics.includes('eventos_corporativos') || topics.includes('reveillon')) {
+    return true;
+  }
+  if (topics.includes('valores_entrada')) {
+    const state = workingState && typeof workingState === 'object' ? workingState : {};
+    const funnelAlreadyStarted = Boolean(
+      state.reservation_date ||
+        state.reservation_time ||
+        state.quantidade_convidados ||
+        state.pending_reservation_date_iso
+    );
+    return !funnelAlreadyStarted;
+  }
+  return false;
 }
 
 module.exports = {

@@ -94,3 +94,98 @@ test('regra "já conhece" não interrompe reserva em andamento', () => {
   assert.doesNotMatch(reply, /já conhece/i);
   assert.match(reply, /quer saber|oriento/i);
 });
+
+test('ficha multi-dia com nota interna ("se perguntarem") é classificada como reference, nunca resposta pronta', () => {
+  const { SEU_JUSTINO_FAQS } = require('../../services/agent/seuJustinoFaqCatalog');
+  const { fallbackReferenceReply, detectConversationWeekday } = require('../../services/agent/faqAnswerRole');
+  const valores = SEU_JUSTINO_FAQS.find((f) => f.topic === 'valores_entrada').answer;
+
+  const analyzed = analyzeFaqAnswer(valores);
+  assert.equal(analyzed.role, 'reference');
+  assert.equal(analyzed.canSendDirectly, false);
+  assert.equal(analyzed.needsAi, true);
+  assert.equal(analyzed.isMultiDay, true);
+  assert.equal(analyzed.hasInlineCoaching, true);
+  assert.doesNotMatch(analyzed.speech, /se perguntarem/i);
+
+  const day = detectConversationWeekday({
+    userText: 'Qual o valor de entrada?',
+    history: [
+      { role: 'user', content: 'Qual banda tem de sábado?' },
+      { role: 'assistant', content: 'Aos sábados tem pagode.' },
+      { role: 'user', content: 'Tem comandas individuais?' },
+      { role: 'assistant', content: 'Sim, aos sábados trabalhamos com comandas individuais.' },
+    ],
+    workingState: { establishment_id: 1, reservation_date: '2026-12-05', reservation_time: '20:00', quantidade_convidados: 6 },
+  });
+  assert.equal(day, 'sabado');
+
+  const filtered = fallbackReferenceReply(valores, { focusWeekday: day });
+  assert.match(filtered, /Sábado é grátis das 14h às 15h/i);
+  assert.doesNotMatch(filtered, /Terça e quarta|Quinta|Sexta|Domingo|se perguntarem/i);
+});
+
+test('print real Seu Justino: "Qual o valor de entrada?" em reserva de sábado responde só sábado e retoma a área', async () => {
+  const { SEU_JUSTINO_FAQS } = require('../../services/agent/seuJustinoFaqCatalog');
+  const { invalidateFaqCache } = require('../../services/agent/faqPrefetchService');
+  const { tryFaqFirstReply } = require('../../services/agent/agentService');
+  invalidateFaqCache();
+
+  const rows = SEU_JUSTINO_FAQS.map((faq) => ({
+    topic: faq.topic,
+    answer: faq.answer,
+    category: faq.category,
+    updated_at: new Date('2026-11-20T12:00:00Z'),
+  }));
+  const pool = {
+    async query(sql, params = []) {
+      const text = String(sql);
+      if (/AND topic = \$2/.test(text)) {
+        return { rows: rows.filter((row) => row.topic === params[1]) };
+      }
+      if (text.includes('ORDER BY updated_at DESC NULLS LAST, topic ASC')) return { rows };
+      return { rows: [] };
+    },
+  };
+
+  const result = await tryFaqFirstReply({
+    pool,
+    messageHistory: [
+      { role: 'user', content: 'Qual banda tem de sábado?' },
+      { role: 'assistant', content: 'Aos sábados temos pagode.' },
+      { role: 'user', content: 'Tem comandas individuais?' },
+      { role: 'assistant', content: 'Sim, aos sábados trabalhamos com comandas individuais. Você prefere a área coberta ou descoberta?' },
+      { role: 'user', content: 'Qual o valor de entrada?' },
+    ],
+    context: { lockedEstablishmentId: 1, lockedEstablishmentName: 'Seu Justino' },
+    memory: {
+      workingState: {
+        establishment_id: 1,
+        reservation_date: '2026-12-05',
+        reservation_time: '20:00',
+        quantidade_convidados: 8,
+      },
+    },
+  });
+
+  assert.equal(result.faqDirect, false);
+  assert.equal(result.faqReference, true);
+  assert.match(result.replyText, /Sábado/i);
+  assert.match(result.replyText, /R\$ 30|R\$ 160/);
+  assert.doesNotMatch(result.replyText, /Terça e quarta|Quinta|Sexta|Domingo|se perguntarem/i);
+  assert.match(result.replyText, /área coberta ou a área descoberta/i);
+});
+
+test('applyOutputLimit usa max_completion_tokens para gpt-6.1-sol e gpt-5.5', () => {
+  const { applyOutputLimit } = require('../../services/agent/openAiConfig');
+  const sol = applyOutputLimit({ model: 'gpt-6.1-sol', messages: [] }, 'conversational');
+  const g5 = applyOutputLimit({ model: 'gpt-5.5', messages: [] }, 'conversational');
+  const g4 = applyOutputLimit({ model: 'gpt-4o-mini', messages: [] }, 'conversational');
+
+  assert.equal(typeof sol.max_completion_tokens, 'number');
+  assert.equal(sol.max_tokens, undefined);
+  assert.equal(typeof g5.max_completion_tokens, 'number');
+  assert.equal(g5.max_tokens, undefined);
+  assert.equal(typeof g4.max_tokens, 'number');
+  assert.equal(g4.max_completion_tokens, undefined);
+});

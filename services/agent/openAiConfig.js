@@ -124,12 +124,12 @@ function applyOutputLimit(payload, outputMode = 'conversational') {
   const limit = resolveOutputTokenLimit(outputMode, hasTools);
 
   const model = String(payload.model || '').toLowerCase();
-  const isGpt5 = /^gpt-5/i.test(model);
+  const usesMaxCompletionTokens = /^gpt-[56](\b|[-.])/i.test(model);
 
   delete payload.max_tokens;
   delete payload.max_completion_tokens;
 
-  if (isGpt5) {
+  if (usesMaxCompletionTokens) {
     payload.max_completion_tokens = limit;
   } else {
     payload.max_tokens = limit;

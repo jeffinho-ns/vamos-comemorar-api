@@ -21,8 +21,10 @@ const { recordOpenAiUsageSafe } = require('./aiUsageRepository');
 const { filterFaqsForCustomerPrompt } = require('./faqPromptFilter');
 const { AgentPromptBuilder } = require('./AgentPromptBuilder');
 const {
+  analyzeFaqAnswer,
   customerFacingFaqText,
   shouldExecuteAsInstruction,
+  stripInlineCoaching,
 } = require('./faqAnswerRole');
 
 const faqPersonaBuilder = new AgentPromptBuilder();
@@ -769,18 +771,31 @@ function buildFaqKnowledgeBlock(entries = [], establishmentName = '') {
   // que parecem corretas mas contradizem a operação real da casa.
   const header = [
     `TREINAMENTO DA IA — REGRAS DA CASA${houseLabel} (fonte oficial — prevalece sobre conhecimento geral):`,
-    'Cada ficha é cadastro desta casa. Leia o corpo antes de falar:',
-    '- Resposta pronta (fato, preço, horário, endereço, link): entregue esse conteúdo, sem inventar dado e sem mudar número, horário ou link.',
-    '- Orientação para você (se pedirem, pergunte, ofereça, não envie, só depois, sempre perguntar): isso não é fala. Execute o próximo passo em prosa, uma pergunta por vez, sem citar a orientação.',
-    '- Se misturar os dois, fale os fatos e cumpra a orientação sem recitá-la.',
+    'Cada ficha abaixo tem um papel — interprete como uma atendente humana, nunca como chatbot de copiar e colar:',
+    '- [FATO DIRETO]: fato curto e pronto; entregue em tom natural sem alterar números, horários ou links.',
+    '- [INFORMAÇÃO DE REFERÊNCIA]: material base para você consultar e responder APENAS o que o cliente perguntou e APENAS para o dia/contexto da conversa. NUNCA despeje todos os dias da semana nem copie notas internas (como "se perguntarem", "cite só", "diga só").',
+    '- [ORIENTAÇÃO INTERNA]: instrução para você agir; execute só o próximo passo sem recitar a orientação.',
     'Não acrescente cover, preço, horário ou regra que não esteja na ficha. Não misture catálogo de outra casa.',
     'Priorize o item cujo título mais corresponde à pergunta (acento/plural à parte).',
     'Não troque uma ficha específica por um tópico genérico parecido (ex.: "entrada com bebidas" não é tabela de cover).',
     'Se a base cobrir o assunto, nunca diga que não encontrou nem que vai confirmar com a equipe.',
-    'Só se NENHUM item cobrir o tópico: "Boa, deixa eu confirmar com a equipe e te respondo já."',
+    'Só quando faltar um detalhe específico ou nenhum item cobrir o assunto: responda de forma natural o que consta na ficha e diga que vai confirmar esse detalhe com a equipe (sem soar robótico e sem dizer "não está informado").',
   ].join('\n');
   const body = customerEntries
-    .map((entry) => `### ${entry.topic}\n${entry.answer}`)
+    .map((entry) => {
+      const analysis = analyzeFaqAnswer(entry.answer);
+      const tag =
+        analysis.role === 'instruction'
+          ? 'ORIENTAÇÃO INTERNA'
+          : analysis.role === 'reference'
+            ? 'INFORMAÇÃO DE REFERÊNCIA'
+            : 'FATO DIRETO';
+      const cleanAnswer =
+        analysis.role === 'instruction'
+          ? String(entry.answer || '').trim()
+          : stripInlineCoaching(entry.answer);
+      return `### ${entry.topic} [${tag}]\n${cleanAnswer}`;
+    })
     .join('\n\n');
   return `${header}\n\n${body}`;
 }
