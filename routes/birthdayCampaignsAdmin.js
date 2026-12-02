@@ -189,12 +189,19 @@ module.exports = (pool) => {
         });
       }
 
+      const imageUrl = String(req.body?.image_url || '').trim();
+      if (!imageUrl.startsWith('https://')) {
+        return res.status(400).json({
+          message: 'image_url HTTPS é obrigatório (template Meta com header IMAGE).',
+        });
+      }
+
       const prepared = await prepareBirthdayCampaign(pool, {
         establishmentId,
         month: req.body?.month,
         year: req.body?.year,
         userId: req.user?.id || null,
-        imageUrl: req.body?.image_url || null,
+        imageUrl,
         metaTemplateName: req.body?.meta_template_name || null,
         chunkSize: req.body?.chunk_size,
         delayMs: req.body?.delay_ms,

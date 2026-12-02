@@ -1,8 +1,15 @@
 'use strict';
 
 const inbox = require('../whatsappInboxRepository');
+const { sanitizeTemplateParameterText } = require('../campaignDeliveryService');
 const { countBirthdayAudience, listBirthdayAudience, resolveBirthMonth } = require('./birthdayAudience');
 const { JUSTINO_ESTABLISHMENT_ID } = require('./birthdayContactMapper');
+
+function httpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
 
 function yearMonthFor(month, year) {
   const m = resolveBirthMonth(month);
@@ -40,11 +47,21 @@ async function prepareBirthdayCampaign(pool, options = {}) {
   const yearMonth = yearMonthFor(month, options.year);
   const defaults = defaultBirthdayCopy(month);
   const rawCopy = options.copy || {};
+  const imageUrl = String(options.imageUrl || '').trim();
+  if (!imageUrl.startsWith('https://')) {
+    throw httpError(
+      400,
+      'image_url HTTPS é obrigatório (template Meta com header IMAGE).'
+    );
+  }
+
   const copy = {
-    name: String(rawCopy.name || '').trim() || defaults.name,
-    headline: String(rawCopy.headline || '').trim() || defaults.headline,
+    name: sanitizeTemplateParameterText(rawCopy.name || '') || defaults.name,
+    headline:
+      sanitizeTemplateParameterText(rawCopy.headline || '') || defaults.headline,
     messageTemplate:
-      String(rawCopy.messageTemplate || '').trim() || defaults.messageTemplate,
+      sanitizeTemplateParameterText(rawCopy.messageTemplate || '')
+      || defaults.messageTemplate,
   };
 
   const metaTemplateName = String(
@@ -68,7 +85,7 @@ async function prepareBirthdayCampaign(pool, options = {}) {
     name: copy.name,
     headline: copy.headline,
     messageTemplate: copy.messageTemplate,
-    imageUrl: options.imageUrl || null,
+    imageUrl,
     sendMode: 'template',
     metaTemplateName,
     metaTemplateLanguage: options.metaTemplateLanguage || 'pt_BR',
@@ -113,7 +130,8 @@ async function prepareBirthdayCampaign(pool, options = {}) {
       JSON.stringify({
         month,
         meta_template_name: metaTemplateName,
-        note: 'Batch criado em queued — processar manualmente no admin.',
+        image_url: imageUrl,
+        note: 'Batch criado em queued — painel Aniversário processa automaticamente.',
       }),
     ]
   );
