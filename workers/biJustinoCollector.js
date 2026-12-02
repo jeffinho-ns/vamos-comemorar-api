@@ -57,7 +57,12 @@ async function coletarFontes(pool) {
 }
 
 function startBiJustinoCollector(pool) {
-  if (process.env.BI_JUSTINO_COLETOR === 'false') return;
+  // Produção: coletor opt-in. Sem flag explícita, não compete com atendimento/WhatsApp.
+  // Ative com BI_JUSTINO_COLETOR=true quando o BI precisar atualizar.
+  if (process.env.BI_JUSTINO_COLETOR !== 'true') {
+    console.log('[bi-justino] coletor desligado (defina BI_JUSTINO_COLETOR=true para ativar)');
+    return;
+  }
   if (timer) return;
   setTimeout(() => { coletarFontes(pool); }, ATRASO_MS);
   timer = setInterval(() => { coletarFontes(pool); }, INTERVALO_MS);
