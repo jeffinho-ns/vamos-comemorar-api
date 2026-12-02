@@ -755,10 +755,7 @@ async function listConversations(pool, options = {}) {
               c.human_takeover_until, c.updated_at
          FROM whatsapp_conversations c
          ${whereClause}
-        ORDER BY
-          CASE WHEN c.human_takeover_until IS NOT NULL AND c.human_takeover_until > NOW() THEN 0 ELSE 1 END ASC,
-          c.updated_at DESC,
-          c.id DESC
+        ORDER BY c.updated_at DESC, c.id DESC
         LIMIT $${candidateLimitIdx}
      )
      SELECT c.id, c.wa_id, c.contact_name, c.establishment_id, p.name AS establishment_name,
