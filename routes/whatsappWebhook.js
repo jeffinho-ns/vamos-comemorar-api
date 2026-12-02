@@ -104,6 +104,27 @@ module.exports = (pool, app) => {
       return res.sendStatus(200);
     }
 
+    const webhookField = String(payload?.entry?.[0]?.changes?.[0]?.field || '');
+    const { isPhoneReply, persistPhoneReply } = require('../services/wame/wamePhoneReply');
+    if (webhookField === 'smb_message_echoes' || isPhoneReply(payload)) {
+      try {
+        await persistPhoneReply(pool, app, payload);
+        console.log('[WhatsApp webhook] resposta do celular gravada no inbox');
+      } catch (echoError) {
+        console.error('[WhatsApp webhook] resposta do celular não gravada:', echoError.message);
+      }
+      return res.sendStatus(200);
+    }
+    if (webhookField === 'history') {
+      try {
+        const { persistHistoryPayload } = require('../services/wame/wameCoexistenceHistory');
+        await persistHistoryPayload(pool, payload);
+      } catch (historyError) {
+        console.error('[WhatsApp webhook] histórico de coexistência não gravado:', historyError.message);
+      }
+      return res.sendStatus(200);
+    }
+
     const incomingMessageText = extractMessageText(payload);
     const customerWaId = extractSenderNumber(payload);
     const metaPhoneNumberId = extractPhoneNumberId(payload);
