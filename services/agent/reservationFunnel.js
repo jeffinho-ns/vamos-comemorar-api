@@ -776,7 +776,30 @@ function parseOccasionFromUserText(userText, workingState = {}, messageHistory =
   ) {
     return { occasion_declined: true };
   }
+  // Resposta livre ("confraternização do trabalho", "chá de bebê") responde a
+  // pergunta: anota na reserva e segue. Repetir a pergunta opcional travava o fechamento.
+  const occasionNote = identityStillMissing ? '' : extractFreeOccasionAnswer(userText, normalized);
+  if (occasionNote) {
+    const alreadyHasNote = String(workingState.observacoes || '').trim().length > 0;
+    return {
+      occasion_declined: true,
+      ...(alreadyHasNote ? {} : { observacoes: `Ocasião: ${occasionNote}` }),
+    };
+  }
   return {};
+}
+
+const NOT_AN_OCCASION_RE =
+  /\b(espera|pera|calma|mudar|trocar|alterar|cancel\w*|desist\w*|na verdade|horario|data|dia|pessoas|area|mesa|e-?mail|coberta|descoberta|quintal|lounge|deck|balcao|praca|salao|rooftop|interna|externa)\b/;
+
+/** Frase curta, sem número nem pergunta, dita depois de "É alguma data especial?". */
+function extractFreeOccasionAnswer(userText, normalized) {
+  const raw = String(userText || '').trim().replace(/[.!]+$/, '');
+  if (raw.length < 3 || raw.length > 60 || /\d/.test(raw)) return '';
+  if (raw.split(/\s+/).length > 6 || !/[a-z]{3,}/.test(normalized)) return '';
+  if (looksLikeCustomerQuestion(raw) || NOT_AN_OCCASION_RE.test(normalized)) return '';
+  if (/^(k{2,}|(ha|he|hu|rs)+|hm+|oi+|ola|ok|blz|beleza|obrigad[oa])$/.test(normalized.trim())) return '';
+  return raw;
 }
 
 function buildOccasionNotes(workingState = {}) {

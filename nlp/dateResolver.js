@@ -7,7 +7,6 @@ const WEEKDAY_INDEX = {
   segunda: 1,
   seg: 1,
   terca: 2,
-  ter: 2,
   tercafeira: 2,
   quarta: 3,
   qua: 3,
@@ -112,6 +111,42 @@ function parseNumericDate(text) {
   return { iso: toIsoDate(year, month, day), confidence: 'high', source: 'numeric_date' };
 }
 
+// Nome do dia por extenso. "é a segunda vez que vamos" e "a segunda opção" são
+// ordinais, não datas — por isso a palavra seguinte é conferida.
+const WEEKDAY_NAME = '(domingo|segunda|terca|quarta|quinta|sexta|sabado)';
+const ORDINAL_NOUN = '(?:vez|vezes|opcao|opcoes|tentativa|rodada)';
+const WEEKDAY_NAME_TOKEN = `${WEEKDAY_NAME}(?!\\s+${ORDINAL_NOUN}\\b)`;
+const WEEKDAY_MODIFIER = '(?:essa|esta|nesta|proxima|proximo|prox\\.?|que vem|agora)?';
+const WEEKDAY_NAME_PATTERNS = [
+  new RegExp(`\\b(?:proximo|proxima|prox\\.?)\\s+${WEEKDAY_NAME_TOKEN}\\b`, 'i'),
+  new RegExp(`\\b${WEEKDAY_MODIFIER}\\s+${WEEKDAY_NAME_TOKEN}\\b`, 'i'),
+  new RegExp(`\\b(?:para|pra|na|no|em)\\s+${WEEKDAY_MODIFIER}\\s*${WEEKDAY_NAME_TOKEN}\\b`, 'i'),
+  new RegExp(
+    `\\b(?:na\\s+)?(?:proxima|proximo|prox\\.?|que vem|agora)?\\s*${WEEKDAY_NAME_TOKEN}\\b`,
+    'i'
+  ),
+];
+
+// Abreviação só vale quando é a mensagem inteira ("sab", "na sex", "prox qui").
+// Dentro de uma frase ela é outra palavra: "vocês irão ter onde realocar?" marcou
+// reserva para terça. "ter" nunca é abreviação — é sempre o verbo.
+const WEEKDAY_ABBREVIATION_ONLY = new RegExp(
+  '^(?:(?:pra|para|na|no|nessa|nesta|essa|esta|proxima|proximo|prox)\\s+)*' +
+    '(dom|seg|qua|qui|sex|sab)' +
+    '(?:\\s+(?:que vem|agora))?$',
+  'i'
+);
+
+function matchWeekdayKey(normalized) {
+  for (const pattern of WEEKDAY_NAME_PATTERNS) {
+    const match = normalized.match(pattern);
+    if (match) return match[match.length - 1];
+  }
+  const bare = normalized.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const abbreviation = bare.match(WEEKDAY_ABBREVIATION_ONLY);
+  return abbreviation ? abbreviation[1] : null;
+}
+
 function resolveDateFromText(text, options = {}) {
   const normalized = normalizeText(text);
   if (!normalized) {
@@ -160,30 +195,9 @@ function resolveDateFromText(text, options = {}) {
     };
   }
 
-  const weekdayToken =
-    '(domingo|dom|segunda|seg|terca|ter|quarta|qua|quinta|qui|sexta|sex|sabado|sab)';
-  const weekdayModifier = '(?:essa|esta|nesta|proxima|proximo|prox\\.?|que vem|agora)?';
-  const weekdayPatterns = [
-    new RegExp(`\\b(?:proximo|proxima|prox\\.?)\\s+${weekdayToken}\\b`, 'i'),
-    new RegExp(`\\b${weekdayModifier}\\s+${weekdayToken}\\b`, 'i'),
-    new RegExp(
-      `\\b(?:para|pra|na|no|em)\\s+${weekdayModifier}\\s*${weekdayToken}\\b`,
-      'i'
-    ),
-    new RegExp(
-      `\\b(?:na\\s+)?(?:proxima|proximo|prox\\.?|que vem|agora)?\\s*${weekdayToken}\\b`,
-      'i'
-    ),
-  ];
+  const weekdayKey = matchWeekdayKey(normalized);
 
-  let weekdayMatch = null;
-  for (const pattern of weekdayPatterns) {
-    weekdayMatch = normalized.match(pattern);
-    if (weekdayMatch) break;
-  }
-
-  if (weekdayMatch) {
-    const weekdayKey = weekdayMatch[weekdayMatch.length - 1];
+  if (weekdayKey) {
     const weekday = WEEKDAY_INDEX[weekdayKey];
     if (weekday === undefined) {
       return { ok: false, confidence: 'low', reason: 'weekday_unknown' };

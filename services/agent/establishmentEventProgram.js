@@ -78,7 +78,10 @@ function formatClock(value) {
 function formatBrl(value) {
   if (value === null || value === undefined || value === '') return '';
   const numeric = Number(String(value).replace(/\s/g, '').replace(',', '.'));
-  if (!Number.isFinite(numeric) || numeric <= 0) return cleanText(value);
+  if (!Number.isFinite(numeric)) return cleanText(value);
+  // Zero não vira frase de preço ("A entrada é 0.00" foi pro cliente). Se a entrada
+  // for gratuita, quem diz é a observação do evento ou a ficha do dia.
+  if (numeric <= 0) return '';
   return numeric.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
@@ -93,6 +96,7 @@ function baseEvent(row) {
   return {
     id: Number(row.id),
     name: cleanText(row.nome_do_evento),
+    weekly: String(row.tipo_evento || '').trim() === 'semanal' && !row.data_do_evento,
     timeLabel: formatClock(row.hora_do_evento),
     description: safePublicText(row.descricao),
     observation: safePublicText(row.observacao),
@@ -169,8 +173,8 @@ function buildEventProgramSql(includeName, withDetails) {
     ? 'od.artistic_attraction, od.show_schedule, od.ticket_prices, od.promotions'
     : 'NULL::text AS artistic_attraction, NULL::text AS show_schedule, NULL::text AS ticket_prices, NULL::text AS promotions';
   return `
-    SELECT e.id, e.nome_do_evento, e.hora_do_evento, e.descricao, e.observacao,
-           e.valor_da_entrada, e.brinde,
+    SELECT e.id, e.nome_do_evento, e.tipo_evento, e.data_do_evento, e.hora_do_evento,
+           e.descricao, e.observacao, e.valor_da_entrada, e.brinde,
            a.nome_atracao, a.horario_inicio, a.horario_termino,
            ${detailColumns}
       FROM eventos e
@@ -237,7 +241,7 @@ function artistPhrase(event) {
 function detailSentences(event) {
   const note = safePublicText(event.observation) || safePublicText(event.description) || '';
   const sentences = [];
-  if (note) sentences.push(`Na observação está: ${note}.`);
+  if (note) sentences.push(`${note.replace(/[.!\s]+$/, '')}.`);
   if (event.showSchedule && !(event.attractions || []).some((item) => item.start)) {
     sentences.push(`O horário do show é ${event.showSchedule}.`);
   }
@@ -279,6 +283,12 @@ function formatEventProgramReply(program) {
   return `${openingLine(program)} ${body}`.replace(/\s+/g, ' ').trim();
 }
 
+/** Só há o evento fixo da semana ("Toda Sexta"), sem evento cadastrado para a data. */
+function isWeeklyOnlyProgram(program) {
+  const events = program?.events || [];
+  return events.length > 0 && events.every((event) => event.weekly === true);
+}
+
 function formatEventProgramPromptBlock(program) {
   if (!program?.iso) return '';
   const when = program.label || program.iso;
@@ -291,6 +301,15 @@ function formatEventProgramPromptBlock(program) {
     ].join('\n');
   }
   const lines = program.events.map((event, index) => formatEventSentence(event, index)).filter(Boolean);
+  if (isWeeklyOnlyProgram(program)) {
+    return [
+      'EVENTO FIXO DA SEMANA (cadastro de Funcionamento):',
+      `Data: ${when}.`,
+      ...lines,
+      'A ficha desse dia da semana no TREINAMENTO DA IA vence este bloco em horário, entrada, valores e programação. Use este bloco só para o que a ficha não disser.',
+      'Não invente artista, preço ou observação. Não cite contrato, cachê, CPF ou dados bancários.',
+    ].join('\n');
+  }
   return [
     'PROGRAMAÇÃO REAL DO DIA (cadastro de Funcionamento; vence o texto genérico do dia da semana):',
     `Data: ${when}.`,
@@ -332,6 +351,7 @@ module.exports = {
   weekdayFaqTopicForIso,
   formatEventProgramReply,
   formatEventProgramPromptBlock,
+  isWeeklyOnlyProgram,
   loadPublicEventsForDate,
   resolveDayProgram,
 };

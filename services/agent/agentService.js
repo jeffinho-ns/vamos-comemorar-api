@@ -101,6 +101,7 @@ const {
   weekdayFaqTopicForIso,
   formatEventProgramReply,
   formatEventProgramPromptBlock,
+  isWeeklyOnlyProgram,
   resolveDayProgram,
 } = require('./establishmentEventProgram');
 const {
@@ -109,6 +110,7 @@ const {
   keepFunnelState,
   shouldSkipSalesPull,
 } = require('./salesFunnelPull');
+const { buildAvailabilityAskReply } = require('./availabilityAskReply');
 const { recordOpenAiUsageSafe, recordZeroTokenPath, runWithOpenAiUsageContext } = require('./aiUsageRepository');
 const { tripOpenAiCircuit } = require('./openaiCircuitBreaker');
 const {
@@ -1342,6 +1344,21 @@ function programDateIso(dayProgram, workingState = {}) {
   );
 }
 
+async function hasWeekdayFaqCard(pool, establishmentId, isoDate) {
+  const dayTopic = weekdayFaqTopicForIso(isoDate);
+  if (!dayTopic) return false;
+  try {
+    const cards = await prefetchEstablishmentFaqs(pool, establishmentId, [dayTopic]);
+    return cards.some((card) => String(card.topic) === dayTopic && String(card.answer || '').trim());
+  } catch (error) {
+    console.warn(
+      `[agentService] ficha do dia indisponível establishment_id=${establishmentId} topic=${dayTopic}:`,
+      error.message
+    );
+    return false;
+  }
+}
+
 async function tryFaqFirstReply({
   pool,
   messageHistory,
@@ -1383,7 +1400,12 @@ async function tryFaqFirstReply({
     );
     return null;
   });
-  const programReply = formatEventProgramReply(dayProgram);
+  // Evento fixo da semana ("Toda Sexta") não responde no lugar da ficha do dia:
+  // a Base de Conhecimento vence o cadastro recorrente. Evento da data continua valendo.
+  const weekdayCardWins =
+    isWeeklyOnlyProgram(dayProgram) &&
+    (await hasWeekdayFaqCard(pool, establishmentId, dayProgram.iso));
+  const programReply = weekdayCardWins ? '' : formatEventProgramReply(dayProgram);
   const funnelState = keepFunnelState(memory.workingState || {}, establishmentId, dayProgram);
   if (programReply) {
     return {
@@ -1860,6 +1882,21 @@ async function runAgentTurn({
   });
   if (housePhotoReply?.replyText) {
     return housePhotoReply;
+  }
+
+  // "Tem disponibilidade para o dia 11/12?" é pedido de vaga: guarda a data e pede
+  // horário e pessoas. Antes caía como pergunta de programação do dia.
+  const availabilityAskReply = informationalOnly
+    ? null
+    : buildAvailabilityAskReply({ userText, workingState });
+  if (availabilityAskReply) {
+    return {
+      replyText: availabilityAskReply,
+      workingState,
+      toolTrace: [],
+      preReservationResult: null,
+      guestListLink: null,
+    };
   }
 
   const funnelDataReply = await maybeReplyFromFunnelData({

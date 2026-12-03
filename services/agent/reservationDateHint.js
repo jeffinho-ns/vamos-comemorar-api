@@ -54,6 +54,32 @@ function bookingAlreadyNamesTheDay(text, parsed) {
   return looksLikeReservationIntent(text) && hasDay && hasSlot;
 }
 
+const DATE_CHANGE_CUE_RE =
+  /\b(mudar|muda|mudei|trocar|troca|alterar|altera|remarcar|remarca|na verdade|prefiro|pode ser|da pra ser|quis dizer|errei|corrigindo|em vez|ao inves)\b/;
+
+/**
+ * Uma data já confirmada só é trocada por data escrita na mensagem atual.
+ * Data achada em mensagem antiga (ex.: nascimento "02/08") ou dia da semana
+ * citado de passagem numa pergunta ("no sábado tem música?") não remarcam.
+ */
+function mayReplaceConfirmedDate(text, parsed, state = {}) {
+  const confirmedIso = state.reservation_date_confirmed
+    ? String(state.reservation_date || '').slice(0, 10)
+    : '';
+  if (!confirmedIso || parsed.iso === confirmedIso) return true;
+
+  const direct = resolveDateFromText(text);
+  if (!direct.ok || direct.iso !== parsed.iso) return false;
+  if (direct.source !== 'weekday_relative') return true;
+
+  const normalized = String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (DATE_CHANGE_CUE_RE.test(normalized)) return true;
+  return !normalized.includes('?');
+}
+
 function isAffirmativeConfirmation(text) {
   const normalized = String(text || '')
     .toLowerCase()
@@ -173,6 +199,12 @@ function buildReservationDateHint({
     parsedYear < referenceYear;
   if (pastYear || (identityTurn && parsed.source === 'numeric_date')) {
     parsed = { ok: false, confidence: 'none', reason: pastYear ? 'past_year' : 'identity_date' };
+  }
+  if (parsed.ok && !mayReplaceConfirmedDate(text, parsed, state)) {
+    console.warn(
+      `[reservationDateHint] data confirmada mantida establishment_id=${state.establishment_id || 'n/a'} reservation_date=${state.reservation_date} ignorada=${parsed.iso} source=${parsed.source}`
+    );
+    parsed = { ok: false, confidence: 'none', reason: 'confirmed_date_kept' };
   }
   const activeIso =
     (parsed.ok && parsed.iso) ||

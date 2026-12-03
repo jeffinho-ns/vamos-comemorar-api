@@ -174,6 +174,11 @@ function looksLikeBirthdayBenefitsQuestion(text) {
     normalized
   ) || /\b(festa de anivers|reserva de anivers|comemorar (meu |o )?anivers|vou comemorar|e aniversario|e aniversário)\b/.test(
     normalized
+  ) || (
+    // "Como funciona? Gostaria de fazer meu aniversário" — dúvida sobre aniversário
+    // na casa. Só em pergunta: "quero comemorar meu aniversário dia 20" é reserva.
+    looksLikeCustomerQuestion(text) &&
+    /\b(fazer|comemorar|festejar) (o |meu |um )?aniversario\b/.test(normalized)
   );
 }
 
@@ -259,6 +264,21 @@ function looksLikeEventTicketQuestion(text) {
   );
 }
 
+/**
+ * "Tem disponibilidade para o dia 11/12?", "tem vaga na sexta?" — o cliente quer
+ * reservar, não saber a programação. Vaga de emprego/estacionamento não conta.
+ */
+function looksLikeAvailabilityAsk(text) {
+  const normalized = normalizeInboundText(text);
+  if (!normalized) return false;
+  if (/\b(emprego|curriculo|freelancer|trabalhar|estacionamento|valet)\b/.test(normalized)) {
+    return false;
+  }
+  return /\b(disponibilidade|disponivel|disponiveis|vaga|vagas|tem mesa|tem lugar|consigo reservar|da pra reservar)\b/.test(
+    normalized
+  );
+}
+
 /** Pergunta sobre programação/evento de um dia — sem intenção de reservar. */
 function looksLikeEventProgramQuestion(text) {
   const normalized = normalizeInboundText(text);
@@ -278,7 +298,8 @@ function looksLikeEventProgramQuestion(text) {
     /\b(no dia|dia \d|para o dia|do dia|nesse dia|nessa data|em \d{1,2}[\/\-])\b/.test(
       normalized
     ) &&
-    !looksLikeReservationPushOnly(text)
+    !looksLikeReservationPushOnly(text) &&
+    !looksLikeAvailabilityAsk(text)
   ) {
     return true;
   }
@@ -581,6 +602,7 @@ module.exports = {
   looksLikeGenericHouseQuestion,
   looksLikeHouseProfileQuestion,
   looksLikeAreaAvailabilityQuestion,
+  looksLikeAvailabilityAsk,
   looksLikeBirthdayBenefitsQuestion,
   looksLikeOperatingHoursQuestion,
   looksLikeReservationPushOnly,

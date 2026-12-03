@@ -6,6 +6,8 @@
  * aceitar a resposta curta (1/2/3, coberta, externa, etc.).
  */
 
+const { looksLikeCustomerQuestion, normalizeInboundText } = require('./faqTopicCanonical');
+
 function fold(text) {
   return String(text || '')
     .toLowerCase()
@@ -46,7 +48,10 @@ function classifyFunnelQuestionSlot(text) {
 
   const asksTime = /\bhorario\b|\bque horas\b|\bqual hora\b/.test(t);
   const asksParty = /\bquantas pessoas\b|\bnumero de pessoas\b/.test(t);
-  const asksDate = /\bpra quando\b|\bqual data\b|\bque dia\b|\bso confirmando e para\b/.test(t);
+  const asksDate =
+    /\bpra quando\b|\bqual data\b|\bqual a data\b|\bme diz a data\b|\bque dia\b|\bso confirmando e para\b/.test(t);
+  // Pedir data + horário + pessoas não é a mesma pergunta que pedir só horário + pessoas.
+  if (asksDate && asksTime && asksParty) return 'date_time_party';
   if (asksTime && asksParty) return 'time_party';
   if (asksDate && asksTime) return 'date_time';
   if (asksTime) return 'reservation_time';
@@ -75,14 +80,45 @@ function sameFunnelQuestion(nextQuestion, lastAssistant) {
   return false;
 }
 
+const ASK_PHRASE_RE =
+  /\b(como funciona|me conta|me fala|me explica|gostaria de saber|quero saber|queria saber|tenho (uma )?duvida|mais informacoes|informacoes sobre)\b/;
+
+/**
+ * O cliente perguntou algo — não é uma tentativa de responder a pergunta do funil.
+ * Só a forma da frase conta: "20 pessoas", "sexta" ou "no deck" são dados, não dúvida.
+ * "???" sozinho é cliente perdido, não pergunta nova.
+ */
+function isCustomerQuestionTurn(text) {
+  const raw = String(text || '').trim();
+  const normalized = normalizeInboundText(raw);
+  if (!/[a-z]{2,}/.test(normalized)) return false;
+  return looksLikeCustomerQuestion(raw) || ASK_PHRASE_RE.test(normalized);
+}
+
+function userTextBefore(messageHistory = [], index) {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const msg = messageHistory[i];
+    if (msg?.role === 'assistant') return '';
+    if (msg?.role === 'user') return String(msg.content || '').trim();
+  }
+  return '';
+}
+
+/**
+ * Quantas vezes seguidas a Sol insistiu na mesma pergunta sem resposta.
+ * Pergunta do funil colada no fim de uma resposta a dúvida do cliente
+ * ("O endereço é… Me diz a data…?") não conta: ali ela respondeu, não insistiu.
+ */
 function countRecentSameQuestion(messageHistory = [], question) {
   const target = fold(question);
   if (!target) return 0;
+  const history = messageHistory || [];
   let count = 0;
-  for (const msg of [...(messageHistory || [])].reverse()) {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const msg = history[i];
     if (msg?.role !== 'assistant') continue;
-    if (sameFunnelQuestion(question, msg.content)) count += 1;
-    else break;
+    if (!sameFunnelQuestion(question, msg.content)) break;
+    if (!isCustomerQuestionTurn(userTextBefore(history, i))) count += 1;
   }
   return count;
 }
@@ -194,6 +230,8 @@ function buildHelpfulReformulation(slot) {
       return 'Me manda só o horário de chegada (tipo 19h ou 20h) pra eu conferir a mesa pra você.';
     case 'quantidade_convidados':
       return 'Me fala só o total aproximado de pessoas que vão com você pra eu ajustar as mesas.';
+    case 'date_time_party':
+      return 'Me conta pra quando seria, o horário de chegada e quantas pessoas vão (ex.: sexta, 19h, 8 pessoas) que eu já confiro pra você.';
     case 'time_party':
       return 'Me passa só o horário e quantas pessoas vão (ex.: 19h, 8 pessoas) que eu já avanço aqui.';
     case 'client_email':
@@ -222,6 +260,13 @@ function breakRepeatedFunnelQuestion({
 } = {}) {
   const last = lastAssistantText(messageHistory);
   if (!nextQuestion || !sameFunnelQuestion(nextQuestion, last)) {
+    return { replyText: nextQuestion, workingState, brokeLoop: false };
+  }
+
+  // Cliente fez uma pergunta: a resposta vale mesmo terminando no mesmo pedido de
+  // dados. Trocar por reformulação ou handoff jogava a resposta fora (caso Jeniffer:
+  // três dúvidas seguidas viraram "já chamei alguém da equipe").
+  if (isCustomerQuestionTurn(lastUserText(messageHistory))) {
     return { replyText: nextQuestion, workingState, brokeLoop: false };
   }
 
@@ -277,6 +322,7 @@ module.exports = {
   classifyFunnelQuestionSlot,
   sameFunnelQuestion,
   countRecentSameQuestion,
+  isCustomerQuestionTurn,
   parseOrdinalAreaChoice,
   parseShortAreaAnswer,
   breakRepeatedFunnelQuestion,
