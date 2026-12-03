@@ -56,6 +56,13 @@ function futureFridayIso() {
   return date.toISOString().slice(0, 10);
 }
 
+/** O sábado seguinte a essa sexta. */
+function futureSaturdayIso() {
+  const date = new Date(`${futureFridayIso()}T15:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
 async function silently(run) {
   const original = { log: console.log, warn: console.warn, error: console.error };
   console.log = console.warn = console.error = () => {};
@@ -87,6 +94,7 @@ module.exports = {
   sol,
   justinoPool,
   futureFridayIso,
+  futureSaturdayIso,
   silently,
   agentTurn,
 };

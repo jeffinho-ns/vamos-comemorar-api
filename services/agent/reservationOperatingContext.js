@@ -132,9 +132,11 @@ async function buildAgentReservationOperatingBlock(
   const weeklyLines = weekly.length
     ? weekly
         .map((w) => {
-          if (!w.is_open) return `${w.label}: fechado`;
-          const windows = Array.isArray(w.windows) ? w.windows : [];
-          return `${w.label}: ${windows.length ? windows.join(' | ') : 'aberto (sem janela cadastrada)'}`;
+          // `w.label` é a janela padrão do código, não o dia: a linha precisa do dia da semana.
+          const weekday = businessRulesEngine.weekdayLabelPt(w.weekday);
+          if (!w.is_open) return `${weekday}: fechado`;
+          const windows = Array.isArray(w.windows) ? w.windows : formatTimeWindows(w);
+          return `${weekday}: ${windows.length ? windows.join(' | ') : 'aberto (sem janela cadastrada)'}`;
         })
         .join('\n')
     : '(horário semanal não cadastrado — usar verificar_disponibilidade)';

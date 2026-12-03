@@ -105,8 +105,14 @@ test('ficha multi-dia com nota interna ("se perguntarem") é classificada como r
   assert.equal(analyzed.canSendDirectly, false);
   assert.equal(analyzed.needsAi, true);
   assert.equal(analyzed.isMultiDay, true);
-  assert.equal(analyzed.hasInlineCoaching, true);
-  assert.doesNotMatch(analyzed.speech, /se perguntarem/i);
+
+  // Nota interna no meio da frase, como numa ficha escrita pela equipe no painel.
+  const withInternalNote = analyzeFaqAnswer(
+    'A entrada depende do dia. Quinta não cobra entrada e tem couvert artístico de R$ 25. Domingo não cobra entrada; o couvert artístico, se perguntarem, é R$ 30.'
+  );
+  assert.equal(withInternalNote.role, 'reference');
+  assert.equal(withInternalNote.hasInlineCoaching, true);
+  assert.doesNotMatch(withInternalNote.speech, /se perguntarem/i);
 
   const day = detectConversationWeekday({
     userText: 'Qual o valor de entrada?',
@@ -121,7 +127,7 @@ test('ficha multi-dia com nota interna ("se perguntarem") é classificada como r
   assert.equal(day, 'sabado');
 
   const filtered = fallbackReferenceReply(valores, { focusWeekday: day });
-  assert.match(filtered, /Sábado é grátis das 14h às 15h/i);
+  assert.match(filtered, /Sábado tem couvert artístico de R\$ 25 até as 15h/i);
   assert.doesNotMatch(filtered, /Terça e quarta|Quinta|Sexta|Domingo|se perguntarem/i);
 });
 

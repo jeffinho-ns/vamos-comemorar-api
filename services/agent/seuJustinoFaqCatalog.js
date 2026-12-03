@@ -12,49 +12,49 @@ const SEU_JUSTINO_FAQS = [
     category: 'geral',
     label: 'Dias e horários de funcionamento',
     answer:
-      'Terça, quarta e quinta a casa abre às 18h e vai até 1h. Sexta abre às 18h e vai até 3h30, com a cozinha até 1h. Sábado funciona das 14h às 5h. Domingo funciona das 12h às 22h. A cozinha encerra sempre uma hora antes do fim da casa, salvo quando o dia tiver horário próprio. Entrada, atração e promoção mudam conforme o dia, e valores e programação podem mudar sem aviso.',
+      'A casa não abre às segundas. Terça, quarta e quinta funciona das 18h à 1h, com a cozinha até 0h. Sexta funciona das 18h às 3h30, com a cozinha até 1h. Sábado funciona das 14h às 5h. Domingo funciona das 12h às 21h. Nos demais dias a cozinha encerra uma hora antes do fim da casa. Entrada e atração mudam conforme o dia, e valores e programação podem mudar sem aviso.',
   },
   {
     topic: 'valores_entrada',
     category: 'geral',
     label: 'Valores de entrada e lista',
     answer:
-      'A entrada depende do dia. Terça e quarta não cobram entrada. Quinta não cobra entrada e tem couvert artístico de R$ 25. Sexta é VIP das 18h às 21h; depois disso, R$ 30 ou R$ 160 de consumação. Sábado é grátis das 14h às 15h; depois, R$ 30 seco ou R$ 160 de consumação. Domingo não cobra entrada; o couvert artístico, se perguntarem, é R$ 30. Feriados e a virada têm regra própria. Valores sujeitos a alteração.',
+      'A entrada depende do dia. Terça e quarta não cobram entrada. Quinta tem couvert artístico opcional de R$ 15. Sexta tem couvert artístico de R$ 25 até as 21h; depois das 21h, R$ 30 de entrada ou R$ 160 em consumação. Sábado tem couvert artístico de R$ 25 até as 15h; depois das 15h, R$ 30 de entrada ou R$ 160 em consumação. Domingo tem couvert artístico de R$ 20. Menor de 18 anos não paga entrada. Feriados e a virada têm regra própria. Valores sujeitos a alteração sem aviso prévio.',
   },
   {
     topic: 'informacoes_terca',
     category: 'geral',
     label: 'Informações de terça-feira',
     answer:
-      'Às terças a casa funciona das 18h à 1h, com som ambiente e comanda individual, sem entrada. Tem chopp Amstel por R$ 7,45 ou Heineken por R$ 8,45, válido até 0h. Cite só o que o cliente perguntou. Valores e condições da promoção podem mudar.',
+      'Às terças a casa funciona das 18h à 1h e a cozinha encerra à 0h, com comanda individual e sem entrada. Em dezembro a atração é voz e violão com brasilidades. As reservas são para chegada até as 21h. Em dezembro não há promoção. Cite só o que o cliente perguntou. Valores e programação podem mudar.',
   },
   {
     topic: 'informacoes_quarta',
     category: 'geral',
     label: 'Informações de quarta-feira',
     answer:
-      'Às quartas a casa funciona das 18h à 1h, com som ambiente e comanda individual, no Happy Hour do Justa. A cozinha encerra à 0h. Não há entrada nem atração ao vivo. Até as 23h há open chopp Amstel por R$ 62,90 ou open de bolinhos de boteco e chopp por R$ 109,90. Cite só o que o cliente perguntou. Valores e condições podem mudar.',
+      'Às quartas a casa funciona das 18h à 1h e a cozinha encerra à 0h, com comanda individual e sem entrada. O projeto é o Happy Hour do Justa e em dezembro a atração é pagode. As reservas são para chegada até as 21h. Em dezembro não há promoção. Cite só o que o cliente perguntou. Valores e programação podem mudar.',
   },
   {
     topic: 'informacoes_quinta',
     category: 'geral',
     label: 'Informações de quinta-feira',
     answer:
-      'Às quintas a casa funciona das 18h à 1h, com pagode das 20h às 23h e comanda individual. A entrada é gratuita e o couvert artístico é R$ 25. Tem chopp Amstel por R$ 7,45 ou Heineken por R$ 8,45, válido até 0h. Cite só o que o cliente perguntou. Valores, promoções e programação podem mudar.',
+      'Às quintas a casa funciona das 18h à 1h e a cozinha encerra à 0h, com comanda individual. O projeto é o Pagode de Quintal, com pagode das 20h às 23h. O couvert artístico é de R$ 15 e é opcional. As reservas são para chegada até as 21h. Em dezembro não há promoção. Cite só o que o cliente perguntou. Valores e programação podem mudar.',
   },
   {
     topic: 'informacoes_sexta',
     category: 'geral',
     label: 'Informações de sexta-feira',
     answer:
-      'Às sextas a casa funciona das 18h às 3h30 e a cozinha encerra à 1h. A programação tem sertanejo, pagode e DJ nos intervalos. A entrada é VIP das 18h às 21h. Depois das 21h, o cliente escolhe R$ 30 de entrada ou R$ 160 de consumação. Cite só o que o cliente perguntou. Valores e condições podem mudar.',
+      'Às sextas a casa funciona das 18h às 3h30 e a cozinha encerra à 1h, com comanda individual. O projeto é o Amor e Pagode, com pagode ao vivo das 22h às 2h. Até as 21h a entrada é o couvert artístico de R$ 25. Depois das 21h, o cliente escolhe R$ 30 de entrada ou R$ 160 em consumação, valor sujeito a alteração sem aviso prévio. As reservas são para chegada até as 21h. Em dezembro não há promoção. Cite só o que o cliente perguntou. Valores e programação podem mudar.',
   },
   {
     topic: 'informacoes_sabado',
     category: 'geral',
     label: 'Informações de sábado',
     answer:
-      'Aos sábados a casa funciona das 14h às 5h, com comanda individual. Das 14h às 17h é som ambiente, das 17h às 21h pagode no Quintal, das 22h às 2h pagode na área interna e das 2h às 5h DJ na área interna. A entrada é gratuita das 14h às 15h; depois das 15h custa R$ 30 seco ou R$ 160 de consumação. Nas reservas das 14h às 17h, você terá uma mesa com 8 assentos e dois bistrôs de suporte. Nas reservas após as 17h, terá uma mesa com 6 assentos (com mesa bistrô de espera caso a mesa ainda não esteja pronta na chegada). Cite só o detalhe perguntado. Valores e programação podem mudar sem aviso.',
+      'Aos sábados a casa funciona das 14h às 5h, com comanda individual. Das 14h às 17h é som ambiente, das 17h às 21h pagode no quintal, das 22h às 2h pagode na área interna e das 2h às 5h DJ na área interna. Até as 15h a entrada é o couvert artístico de R$ 25; depois das 15h, R$ 30 de entrada ou R$ 160 em consumação, valor sujeito a alteração sem aviso prévio. Nas reservas das 14h às 17h, você terá uma mesa com 8 assentos e dois bistrôs de suporte. Nas reservas após as 17h, terá uma mesa com 6 assentos (com mesa bistrô de espera caso a mesa ainda não esteja pronta na chegada). Em dezembro não há promoção. Cite só o detalhe perguntado. Valores e programação podem mudar sem aviso.',
   },
   {
     topic: 'reservas_assentos_sabado',
@@ -68,7 +68,7 @@ const SEU_JUSTINO_FAQS = [
     category: 'geral',
     label: 'Informações de domingo',
     answer:
-      'Aos domingos a casa funciona das 12h às 22h, com comanda individual, samba e sertanejo. A entrada é gratuita. O couvert artístico, se perguntarem, é R$ 30 e pode mudar. No Seu Domingo a feijoada é R$ 89,90 até as 17h, opcional: o cardápio da casa segue normal. Crianças de 6 a 10 anos pagam metade da feijoada e menores de 5 anos não pagam. A roda de samba é das 15h às 18h. Cite só o que foi perguntado. Valores e programação podem mudar.',
+      'Aos domingos a casa funciona das 12h às 21h, com comanda individual. O projeto é o Sarau do Nó na Gravata, com roda de samba das 15h às 18h. O couvert artístico é de R$ 20. O buffet de feijoada custa R$ 89,90 e vai até as 17h, opcional: o cardápio da casa segue normal. Crianças de 6 a 10 anos pagam metade da feijoada e menores de 5 anos não pagam. As reservas são para chegada até as 15h; a partir das 18h há um segundo giro em mesa bistrô e, havendo mesa disponível, a casa acomoda. Cite só o que foi perguntado. Valores e programação podem mudar.',
   },
   {
     topic: 'reveillon',
@@ -89,7 +89,7 @@ const SEU_JUSTINO_FAQS = [
     category: 'reserva',
     label: 'Aniversário e despedida',
     answer:
-      'Na reserva de aniversário, o aniversariante tem entrada VIP para si e um acompanhante. A cortesia depende de quantas pessoas vão: até 10 convidados, 1 drink; de 11 a 19, 2 drinks; a partir de 20, uma opção entre garrafa de Chandon Brut, balde de Heineken ou Heineken Ultimate com 10 unidades, garrafa de Gin 142 ou garrafa de Vodka Belvedere. As cortesias não se somam. Diga só o benefício que o cliente perguntou. Ao fechar a reserva, ofereça o flyer e peça uma foto.',
+      'Na reserva de aniversário, o aniversariante tem entrada VIP para si e um acompanhante, e a condição é a mesma em todos os dias da semana. A cortesia depende de quantas pessoas vão: até 10 convidados, 1 drink; de 11 a 19, 2 drinks; a partir de 20, uma opção entre garrafa de Chandon Brut, balde de Heineken ou Heineken Ultimate com 10 unidades, garrafa de Gin 142 ou garrafa de Vodka Belvedere. As cortesias não se somam, valem só para aniversário com reserva e dependem da disponibilidade da casa. Diga só o benefício que o cliente perguntou. Ao fechar a reserva, ofereça o flyer e peça uma foto.',
   },
   {
     topic: 'flyer_aniversario',
@@ -110,21 +110,21 @@ const SEU_JUSTINO_FAQS = [
     category: 'geral',
     label: 'Sobre a casa e estilo',
     answer:
-      'O Seu Justino é um bar e balada na Vila Madalena, na Rua Harmonia, 77. Tem área coberta (parte interna) e área descoberta (quintal). O clima é de boteco animado: petiscos, drinks, chopp e programação musical que muda conforme o dia. À noite o público costuma ficar em pé para curtir as atrações; mesa e bistrô são apoio. Cite só o que o cliente perguntou.',
+      'O Seu Justino é um bar e balada na Vila Madalena, na Rua Harmonia, 77, referência de agito, drinks e petiscos de boteco. A área coberta (parte interna) tem palco e pista para DJs e shows ao vivo. A área descoberta (quintal) é arborizada, com plaquinhas de mensagens positivas nas árvores e televisores para eventos esportivos. O público costuma ter de 23 a 40 anos. À noite o público costuma ficar em pé para curtir as atrações; mesa e bistrô são apoio. Cite só o que o cliente perguntou.',
   },
   {
     topic: 'cardapio',
     category: 'cardapio',
     label: 'Cardápio e pratos',
     answer:
-      'O cardápio digital da casa está em https://www.agilizaiapp.com.br/cardapio/justino . A cozinha serve petiscos de boteco, pratos e drinks. Aos domingos, no Seu Domingo, tem feijoada por R$ 89,90 até as 17h, opcional: o cardápio da casa segue normal. Crianças de 6 a 10 anos pagam metade da feijoada e menores de 5 anos não pagam. Fora do que estiver nas fichas do dia, confirme prato ou preço com a equipe. Cite só o que foi perguntado. Valores podem mudar.',
+      'O cardápio digital da casa está em https://www.agilizaiapp.com.br/cardapio/justino . A cozinha serve petiscos de boteco, pratos e drinks. Aos domingos tem buffet de feijoada por R$ 89,90 até as 17h, opcional: o cardápio da casa segue normal. Crianças de 6 a 10 anos pagam metade da feijoada e menores de 5 anos não pagam. Fora do que estiver nas fichas do dia, confirme prato ou preço com a equipe. Cite só o que foi perguntado. Valores podem mudar.',
   },
   {
     topic: 'como_funciona_reserva',
     category: 'reserva',
     label: 'Como funciona a reserva',
     answer:
-      'Para reservar, informe data, horário e quantas pessoas, e escolha entre área coberta (parte interna) ou área descoberta (quintal). A reserva tolera 15 minutos de atraso. Aos sábados das 14h às 17h você terá uma mesa com 8 assentos e dois bistrôs de suporte; após as 17h terá uma mesa com 6 assentos (e uma mesa bistrô caso sua mesa ainda não esteja pronta ao chegar). Como somos um bar-balada, não trabalhamos com o público 100% sentado, mas conforme os convidados chegam e há disponibilidade a casa vai acomodando todos na reserva.',
+      'Para reservar, informe data, horário e quantas pessoas, e escolha entre área coberta (parte interna) ou área descoberta (quintal). A reserva tolera 15 minutos de atraso. De terça a sexta as reservas são para chegada até as 21h; aos sábados, as reservas do dia são para chegada até as 17h; aos domingos, até as 15h, com um segundo giro a partir das 18h. Depois desse horário as mesas reservadas são liberadas. Aos sábados das 14h às 17h você terá uma mesa com 8 assentos e dois bistrôs de suporte; após as 17h terá uma mesa com 6 assentos (e uma mesa bistrô caso sua mesa ainda não esteja pronta ao chegar). Como somos um bar-balada, não trabalhamos com o público 100% sentado, mas conforme os convidados chegam e há disponibilidade a casa vai acomodando todos na reserva.',
   },
   {
     topic: 'mesas_assentos',
@@ -201,7 +201,7 @@ const SEU_JUSTINO_FAQS = [
     category: 'geral',
     label: 'Compras e fornecedor',
     answer:
-      'Por aqui o atendimento é de reservas. Fornecedor e compras seguem por e-mail, em comprador@ideiaum.com.br, e no momento não há telefone para esse assunto. Banda envia material para a curadoria em https://docs.google.com/forms/d/1EhsYYOJ7534cKjT4gbAb-zUXfcFM-DrJnhCZkmtb0L0/edit . A curadoria analisa e retorna.',
+      'Por aqui o atendimento é de reservas. Fornecedor e compras seguem por e-mail, em comprador@ideiaum.com.br, e no momento não há telefone para esse assunto. Banda envia material para a curadoria em https://forms.gle/qYspmAcsn78bSd7g6 . A curadoria analisa e retorna.',
   },
   {
     topic: 'estacionamento',
@@ -221,7 +221,7 @@ const SEU_JUSTINO_FAQS = [
     category: 'geral',
     label: 'Estrutura e funcionamento',
     answer:
-      'A casa tem ar-condicionado, área aberta, área coberta e área para fumantes em frente à unidade. A cozinha encerra sempre uma hora antes do fim da casa.',
+      'A casa tem ar-condicionado, área aberta, área coberta e área para fumantes em frente à unidade. A cozinha encerra à 0h de terça a quinta e à 1h às sextas; nos demais dias, uma hora antes do fim da casa.',
   },
   {
     topic: 'delivery',
@@ -235,7 +235,7 @@ const SEU_JUSTINO_FAQS = [
     category: 'geral',
     label: 'Menores e crianças',
     answer:
-      'Pelo Estatuto da Criança e do Adolescente, menor de 18 anos pode ficar no local acompanhado dos pais ou responsáveis. Venda e consumo de bebida alcoólica por menor são proibidos, no artigo 243 do ECA. A permanência de menor na casa vai até 23h.',
+      'Pelo Estatuto da Criança e do Adolescente, menor de 18 anos só entra acompanhado do responsável legal e pode ficar até as 23h, na área externa. Menor não paga entrada e não abre comanda. Venda e consumo de bebida alcoólica por menor são proibidos, no artigo 243 do ECA.',
   },
   {
     topic: 'area_kids',
@@ -267,7 +267,28 @@ const SEU_JUSTINO_FAQS = [
     category: 'geral',
     label: 'Música, programação e atrações',
     answer:
-      'A atração e a programação mudam por dia. Terça e quarta têm som ambiente. Quinta tem pagode das 20h às 23h. Sexta tem sertanejo, pagode e DJ nos intervalos. Sábado tem som ambiente das 14h às 17h, pagode no Quintal das 17h às 21h, pagode na área interna das 22h às 2h e DJ das 2h às 5h. Domingo tem samba, sertanejo e roda de samba das 15h às 18h. Cite só o dia perguntado. Se pedirem artista ou horário de uma data específica sem ficha do dia, confirme com a equipe.',
+      'A atração e a programação mudam por dia. Em dezembro, terça tem voz e violão com brasilidades e quarta tem pagode. Quinta tem pagode das 20h às 23h. Sexta tem pagode ao vivo das 22h às 2h. Sábado tem som ambiente das 14h às 17h, pagode no quintal das 17h às 21h, pagode na área interna das 22h às 2h e DJ das 2h às 5h. Domingo tem roda de samba das 15h às 18h. Cite só o dia perguntado. Se pedirem artista ou horário de uma data específica sem ficha do dia, confirme com a equipe.',
+  },
+  {
+    topic: 'promocoes',
+    category: 'geral',
+    label: 'Promoções',
+    answer:
+      'Em dezembro a casa não tem promoções. O buffet de feijoada dos domingos continua normalmente, por R$ 89,90 até as 17h.',
+  },
+  {
+    topic: 'contatos',
+    category: 'geral',
+    label: 'Contatos da casa',
+    answer:
+      'O WhatsApp e o telefone de reservas é (11) 5200-3650. O Instagram é @seujustino, o e-mail é reservas@seujustino.com.br e o site é www.seujustino.com.br.',
+  },
+  {
+    topic: 'beneficios_programas',
+    category: 'geral',
+    label: 'Parcerias e programas',
+    answer:
+      'A casa tem parceria com o Duo Gourmet, do Banco Inter.',
   },
 ];
 
@@ -475,6 +496,10 @@ function detectSeuJustinoFaqTopics(normalized) {
   if (/\b(mesa|mesas|assento|sentar|sentado|em pe|bistro)\b/.test(text) && !/\bsabad/.test(text)) {
     add('mesas_assentos');
   }
+  if (/\b(promoc\w*|promo|open chopp|open bar|double drink|em dobro|descontos?)\b/.test(text)) {
+    add('promocoes');
+  }
+  if (/\b(instagram|insta|site|telefone fixo|contato da casa)\b/.test(text)) add('contatos');
 
   return topics;
 }

@@ -120,7 +120,10 @@ const {
 const { sanitizeListOrGridReply } = require('./replyListSanitize');
 const { sanitizeToOneQuestion } = require('./oneQuestionSanitize');
 const { shouldUseTimeoutFallback } = require('./solTimeoutFallback');
-const { buildSaturdaySeatingConfirmationNotice } = require('./saturdaySeatingNotice');
+const {
+  buildSaturdaySeatingConfirmationNotice,
+  applySaturdaySeatingHeadsUp,
+} = require('./saturdaySeatingNotice');
 
 function looksLikeBookingDataTurn(text) {
   const raw = String(text || '');
@@ -1741,7 +1744,7 @@ async function runAgentTurn({
   }
 
   const ctxEstablishmentId = Number(context.lockedEstablishmentId);
-  return runWithOpenAiUsageContext(
+  const turn = await runWithOpenAiUsageContext(
     {
       pool,
       establishmentId:
@@ -2462,6 +2465,8 @@ async function runAgentTurn({
   };
     }
   );
+  // Sábado no Justino e na Pracinha: a regra de assentos é explicada antes de fechar.
+  return applySaturdaySeatingHeadsUp(turn, { establishmentId: context.lockedEstablishmentId });
 }
 
 module.exports = {

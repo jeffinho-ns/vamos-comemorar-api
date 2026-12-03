@@ -10,43 +10,43 @@ const PRACINHA_FAQS = [
     topic: 'dias_horarios_funcionamento',
     category: 'geral',
     answer:
-      'Terça a casa fica fechada. Quarta e quinta abrem às 17h e vão até 1h. Sexta abre às 17h e vai até 3h30. Sábado abre às 14h e vai até 3h30. Domingo abre às 14h e vai até 00h. A cozinha encerra sempre uma hora antes do fim da casa. A comanda é individual. Entrada, atração e promoção mudam conforme o dia, e feriados têm programação própria. Valores e informações podem mudar.',
+      'A casa não abre às segundas e terças. Quarta e quinta funciona das 17h à 1h. Sexta funciona das 17h às 3h30. Sábado funciona das 14h às 3h30. Domingo funciona das 14h às 21h. Às sextas e sábados o Apê abre a partir das 23h. A cozinha encerra sempre uma hora antes do fim da casa. A comanda é individual. Entrada e atração mudam conforme o dia, e feriados têm programação própria. Valores e informações podem mudar.',
   },
   {
     topic: 'valores_entrada',
     category: 'geral',
     answer:
-      'A entrada depende do dia. Quarta não cobra entrada. Quinta não cobra entrada; o couvert artístico, se perguntarem, é R$ 30. Sexta é VIP das 18h às 20h; depois, R$ 20 ou R$ 120 de consumação. Sábado é VIP até as 16h; depois, R$ 15 seco ou R$ 100 que consome tudo. Domingo é VIP unissex até as 16h; depois, R$ 20 seco ou R$ 120 que consome tudo. A entrada com consumação vale para bebidas e comidas, alcoólicas ou não. Se o consumo passar desse valor, paga-se a diferença. Valores sujeitos a alteração.',
+      'A entrada depende do dia e do horário de chegada. Quarta e quinta não cobram entrada. Sexta é VIP até as 20h; das 20h às 21h, R$ 20 ou R$ 120 de consumação; das 21h às 22h, R$ 25 ou R$ 140; das 22h à 0h, R$ 30 ou R$ 160; da 0h em diante, R$ 35 ou R$ 180. Sábado é VIP até as 16h; das 16h às 18h, R$ 15 ou R$ 100 de consumação; das 18h às 19h, R$ 20 ou R$ 120; das 19h às 20h, R$ 25 ou R$ 140; das 20h às 22h, R$ 30 ou R$ 160; das 22h em diante, R$ 35 ou R$ 180. Domingo tem couvert artístico de R$ 15. Menor de 18 anos não paga entrada. A entrada com consumação vale para bebidas e comidas, alcoólicas ou não. Se o consumo passar desse valor, paga-se a diferença. Valores sujeitos a alteração.',
   },
   {
     topic: 'informacoes_terca',
     category: 'geral',
     answer:
-      'Às terças a Praça mais amada de São Paulo fica fechada, e a resenha continua no quintal. Há promoções exclusivas por lá e a reserva é gratuita. O link para reservar é https://wa.link/zvquhg .',
+      'Às terças a Pracinha fica fechada, e a resenha continua no quintal do Seu Justino, com reserva gratuita. O link para reservar é https://wa.link/zvquhg .',
   },
   {
     topic: 'informacoes_quarta',
     category: 'geral',
     answer:
-      'Às quartas a casa abre às 17h e fecha à 1h, com som ambiente, comanda individual e sem entrada. O chopp sai por R$ 7,45 se for Amstel e por R$ 8,45 se for Heineken. Nesse dia o chopp também sai por 50% do preço. Valores e condições podem mudar.',
+      'Às quartas a casa abre às 17h e fecha à 1h, com comanda individual e entrada livre. Em dezembro a atração é DJ. As reservas são para chegada até as 21h. Em dezembro não há promoção. Cite só o que foi perguntado. Valores e programação podem mudar.',
   },
   {
     topic: 'informacoes_quinta',
     category: 'geral',
     answer:
-      'Às quintas a casa abre às 17h e fecha à 1h, com comanda individual. O projeto é Ao Vivo na Praça, com pagode e brasilidades: discotecagem, brasilidades e funk. Não cobramos entrada. O couvert artístico, se perguntarem, é R$ 30. Open chopp Amstel por R$ 62,90 até as 22h; em feriado, até as 17h. Cite só o que foi perguntado. Valores e programação podem mudar.',
+      'Às quintas a casa abre às 17h e fecha à 1h, com comanda individual e sem entrada. Em dezembro a atração é DJ Brasilidades. As reservas são para chegada até as 21h. Em dezembro não há promoção. Cite só o que foi perguntado. Valores e programação podem mudar.',
   },
   {
     topic: 'informacoes_sexta',
     category: 'geral',
     answer:
-      'Às sextas a casa abre às 17h e fecha às 3h30. A atração é Grupo Mais Que Nosso e DJ Funk. A entrada é VIP unissex das 18h às 20h. Depois, R$ 20 ou R$ 120 de consumação. Toda sexta tem De Volta ao Mundo do Funk, do proibidão ao funk melody. A comanda é individual. Cite só o que foi perguntado. Valores podem mudar.',
+      'Às sextas a casa abre às 17h e fecha às 3h30, com comanda individual. O projeto é o Retro Funk, com DJ Funk. A entrada é VIP até as 20h; das 20h às 21h, R$ 20 ou R$ 120 de consumação; das 21h às 22h, R$ 25 ou R$ 140; das 22h à 0h, R$ 30 ou R$ 160; da 0h ao fim da noite, R$ 35 ou R$ 180. As reservas são para chegada até as 21h e o Apê abre a partir das 23h. Em dezembro não há promoção. Cite só o que foi perguntado. Valores podem mudar.',
   },
   {
     topic: 'informacoes_sabado',
     category: 'geral',
     answer:
-      'Aos sábados a casa abre às 14h e fecha às 3h30, com comanda individual. O pagode vai das 17h às 20h30 e das 21h à 0h, e da 0h às 3h30 entra o DJ. A entrada é VIP até as 16h; depois das 16h, R$ 15 seco ou R$ 100 que consome tudo. O sábado é Amor e Pagode com Gustavo Balta, e o after segue com DJ. Nas reservas das 14h às 17h você terá uma mesa com 10 assentos e dois bistrôs de suporte; após as 17h terá uma mesa com 6 assentos (com mesa bistrô caso a mesa ainda não esteja pronta na chegada). Cite só o que foi perguntado. Valores e programação podem mudar.',
+      'Aos sábados a casa abre às 14h e fecha às 3h30, com comanda individual. O projeto é o Sofrência da Praça: DJ Brasilidades das 16h às 19h, sertanejo das 19h às 23h e DJ Funk das 23h às 3h30. A entrada é VIP até as 16h; das 16h às 18h, R$ 15 ou R$ 100 de consumação; das 18h às 19h, R$ 20 ou R$ 120; das 19h às 20h, R$ 25 ou R$ 140; das 20h às 22h, R$ 30 ou R$ 160; das 22h em diante, R$ 35 ou R$ 180. Nas reservas das 14h às 17h você terá uma mesa com 10 assentos e dois bistrôs de suporte; após as 17h terá uma mesa com 6 assentos (com mesa bistrô caso a mesa ainda não esteja pronta na chegada). O Apê abre a partir das 23h. Em dezembro não há promoção. Cite só o que foi perguntado. Valores e programação podem mudar.',
   },
   {
     topic: 'reservas_assentos_sabado',
@@ -58,13 +58,7 @@ const PRACINHA_FAQS = [
     topic: 'informacoes_domingo',
     category: 'geral',
     answer:
-      'Aos domingos a casa abre às 14h e fecha à 0h, com comanda individual. O pagode é das 15h às 18h30. A entrada é VIP unissex até as 16h. Depois, R$ 20 seco ou R$ 120 que consome tudo. Open chopp das 14h às 16h por R$ 62,90. Cite só o que foi perguntado. Valores e programação podem mudar.',
-  },
-  {
-    topic: 'programacao_27_11',
-    category: 'evento',
-    answer:
-      'Em 27/11 a casa fica fechada para um evento e abre ao público a partir das 23h15. Depois desse horário a noite segue com música e festa.',
+      'Aos domingos a casa abre às 14h e fecha às 21h, com comanda individual. O projeto é o Nosso Domingo, com DJ Brasilidades. O couvert artístico é de R$ 15. Em dezembro não há promoção. Cite só o que foi perguntado. Valores e programação podem mudar.',
   },
   {
     topic: 'reveillon',
@@ -76,7 +70,7 @@ const PRACINHA_FAQS = [
     topic: 'sobre_a_casa',
     category: 'geral',
     answer:
-      'A Pracinha do Seu Justino fica na Rua Harmonia, 117, na Vila Madalena, com clima de praça ao ar livre, paisagismo, drinks autorais, petiscos e música ao vivo. Para reserva comum o cliente escolhe entre Balcão ou Praça, e no andar de cima fica o Apê com clima de balada. Somos bar e balada e o público costuma ficar em pé.',
+      'A Pracinha do Seu Justino fica na Rua Harmonia, 117, na Vila Madalena, com clima de praça ao ar livre, paisagismo, drinks autorais, petiscos e música ao vivo. Para reserva comum o cliente escolhe entre Balcão ou Praça, e no andar de cima fica o Apê com clima de balada. Somos bar e balada e o público costuma ficar em pé. O público costuma ter de 21 a 35 anos.',
   },
   {
     topic: 'cardapio',
@@ -88,7 +82,7 @@ const PRACINHA_FAQS = [
     topic: 'como_funciona_reserva',
     category: 'reserva',
     answer:
-      'A reserva de mesa na Pracinha é gratuita. Informe data, horário e quantidade de pessoas e escolha entre Balcão ou Praça. A tolerância de atraso é de 15 minutos e trabalhamos com comandas individuais. Aos sábados das 14h às 17h você terá uma mesa com 10 assentos e dois bistrôs de suporte; após as 17h terá uma mesa com 6 assentos (com mesa bistrô até sua mesa ficar pronta, se necessário). Como somos um bar-balada, não trabalhamos com o público 100% sentado, mas conforme os convidados chegam e há disponibilidade a casa vai acomodando todos na reserva.',
+      'A reserva de mesa na Pracinha é gratuita. Informe data, horário e quantidade de pessoas e escolha entre Balcão ou Praça. A tolerância de atraso é de 15 minutos e trabalhamos com comandas individuais. De quarta a sexta as reservas são para chegada até as 21h; depois desse horário as mesas reservadas são liberadas. Aos sábados das 14h às 17h você terá uma mesa com 10 assentos e dois bistrôs de suporte; após as 17h terá uma mesa com 6 assentos (com mesa bistrô até sua mesa ficar pronta, se necessário). Como somos um bar-balada, não trabalhamos com o público 100% sentado, mas conforme os convidados chegam e há disponibilidade a casa vai acomodando todos na reserva.',
   },
   {
     topic: 'dress_code',
@@ -99,7 +93,7 @@ const PRACINHA_FAQS = [
   {
     topic: 'comanda',
     category: 'geral',
-    answer: 'Trabalhamos com comandas individuais.',
+    answer: 'Trabalhamos com comandas individuais, uma para cada convidado, abertas na entrada. A comanda é de uso e responsabilidade intransferível.',
   },
   {
     topic: 'eventos_corporativos',
@@ -111,13 +105,13 @@ const PRACINHA_FAQS = [
     topic: 'atraso_tolerancia',
     category: 'reserva',
     answer:
-      'A reserva tolera 15 minutos depois do horário marcado. Se for atrasar, o cliente deve avisar o quanto antes para a casa ver se a mesa continua disponível. Passados os 15 minutos, a reserva pode ser liberada conforme a ocupação.',
+      'A reserva tolera 15 minutos depois do horário marcado. Se for atrasar, o cliente deve avisar o quanto antes para a casa ver se a mesa continua disponível. Passado o horário limite, a mesa desocupada é liberada e quem chegar atrasado aguarda em bistrô até haver mesa disponível.',
   },
   {
     topic: 'mesas_assentos',
     category: 'reserva',
     answer:
-      'A reserva de mesa não tem custo. Como somos um bar-balada, não trabalhamos com o público 100% sentado, mas conforme os convidados forem chegando e houver mesas disponíveis, a casa vai acomodando todos na sua reserva. Aos sábados das 14h às 17h você terá uma mesa com 10 assentos e dois bistrôs de suporte; após as 17h terá uma reserva de mesa com 6 assentos (e, se ao chegar sua mesa ainda não estiver disponível, disponibilizamos uma mesa bistrô até ficar pronta).',
+      'A reserva de mesa não tem custo. Como somos um bar-balada, não trabalhamos com o público 100% sentado, mas conforme os convidados forem chegando e houver mesas disponíveis, a casa vai acomodando todos na sua reserva. Aos sábados das 14h às 17h você terá uma mesa com 10 assentos e dois bistrôs de suporte; após as 17h terá uma reserva de mesa com 6 assentos (e, se ao chegar sua mesa ainda não estiver disponível, disponibilizamos uma mesa bistrô até ficar pronta). Nos demais dias a reserva de mesa funciona com 6 lugares para sentar ou apoiar objetos, e não montamos mesas grandes estilo restaurante.',
   },
   {
     topic: 'areas_mesas_camarotes_diferenca',
@@ -158,7 +152,7 @@ const PRACINHA_FAQS = [
     topic: 'beneficios_aniversario',
     category: 'reserva',
     answer:
-      'Na reserva de aniversário, o aniversariante tem entrada VIP para si e um acompanhante. Pergunte quantos convidados vão e explique só a faixa correspondente. Até 10 convidados, 1 drink. De 11 a 19, 2 drinks. A partir de 20, uma opção entre balde Heineken ou Heineken Ultimate com 10 unidades, Chandon Brut, Rufus ou garrafa de gin nacional. As cortesias não se somam. Na reserva garantimos até 6 lugares sentados; acima disso, o restante do grupo segue o fluxo da casa. Benefícios sujeitos a alteração.',
+      'Na reserva de aniversário, o aniversariante tem entrada VIP para si e um acompanhante, e a condição é a mesma em todos os dias da semana. Pergunte quantos convidados vão e explique só a faixa correspondente. Até 10 convidados, 1 drink. De 11 a 19, 2 drinks. A partir de 20, uma opção entre balde Heineken ou Heineken Ultimate com 10 unidades, Chandon Brut, Rufus ou garrafa de gin nacional. As cortesias não se somam, valem só para aniversário com reserva, são para consumo no dia e dentro da casa e dependem da disponibilidade. Na reserva garantimos até 6 lugares sentados; acima disso, o restante do grupo segue o fluxo da casa. Benefícios sujeitos a alteração.',
   },
   {
     topic: 'beneficios_despedida',
@@ -171,12 +165,6 @@ const PRACINHA_FAQS = [
     category: 'reserva',
     answer:
       'No happy hour, a partir de 20 convidados, o anfitrião escolhe uma opção: garrafa de Chandon Brut, balde de Heineken com 10 unidades ou garrafa de Gin 142. O benefício não é cumulativo e depende da disponibilidade.',
-  },
-  {
-    topic: 'promocoes_chopp',
-    category: 'geral',
-    answer:
-      'Quarta o chopp sai por R$ 7,45 no Amstel e R$ 8,45 na Heineken, e também por 50% do preço. Quinta tem open chopp Amstel por R$ 62,90 até as 22h, e em feriado até as 17h. Domingo o open chopp é das 14h às 16h por R$ 62,90. Cite só o dia perguntado. Valores podem mudar.',
   },
   {
     topic: 'flyer_aniversario',
@@ -194,7 +182,7 @@ const PRACINHA_FAQS = [
     topic: 'menores_criancas',
     category: 'geral',
     answer:
-      'Menor de 18 anos pode ficar até as 23h, acompanhado dos pais ou responsáveis, como prevê o ECA. É proibido vender ou deixar consumir bebida alcoólica para menor.',
+      'Menor de 18 anos só entra acompanhado do responsável legal e pode ficar até as 23h, como prevê o ECA. Menor não paga entrada e não abre comanda. É proibido vender ou deixar consumir bebida alcoólica para menor.',
   },
   {
     topic: 'area_kids',
@@ -205,7 +193,7 @@ const PRACINHA_FAQS = [
     topic: 'musica',
     category: 'geral',
     answer:
-      'Quarta é som ambiente. Quinta é Ao Vivo na Praça, com pagode, brasilidades e funk. Sexta é De Volta ao Mundo do Funk, com Grupo Mais Que Nosso e DJ Funk. Sábado é Amor e Pagode com Gustavo Balta e DJ no after. Domingo tem pagode das 15h às 18h30. Os estilos da casa incluem pop, MPB, samba, pagode, funk e sertanejo. Música ao vivo entra quinta, sexta, sábado e domingo. Cite só o dia perguntado.',
+      'A atração e a programação mudam por dia. Em dezembro, quarta tem DJ e quinta tem DJ Brasilidades. Sexta é Retro Funk, com DJ Funk. Sábado é Sofrência da Praça: DJ Brasilidades das 16h às 19h, sertanejo das 19h às 23h e DJ Funk das 23h às 3h30. Domingo é Nosso Domingo, com DJ Brasilidades. Cite só o dia perguntado. Se pedirem artista ou horário de uma data específica sem ficha do dia, confirme com a equipe.',
   },
   {
     topic: 'acessibilidade',
@@ -238,7 +226,7 @@ const PRACINHA_FAQS = [
     topic: 'regras_bolo',
     category: 'geral',
     answer:
-      'Bolo de até 2 kg pode entrar. Para gelar, precisa de nota fiscal com data de fabricação e de validade. Sem isso, o bolo fica na mesa. Docinhos não entram. Decoração pode, se ficar na mesa e não tiver logo ou marca. Não fornecemos vela. Fornecemos pratinho e talher.',
+      'A casa não fornece bolo. Bolo de até 2 kg pode entrar. Para gelar, precisa de nota fiscal com data de fabricação e de validade. Sem isso, ou se for bolo caseiro, o bolo fica na mesa. Docinhos não entram. Decoração pode, se ficar na mesa e não tiver logo ou marca. Não fornecemos vela. Fornecemos pratinho e talher.',
   },
   {
     topic: 'guarda_volume',
@@ -250,7 +238,7 @@ const PRACINHA_FAQS = [
     topic: 'formas_pagamento',
     category: 'geral',
     answer:
-      'No crédito aceitamos Visa, Elo, American Express, Mastercard e Diners Club International. No débito, Visa, Elo, Maestro e Mastercard. Também aceitamos vale-refeição Sodexo e VR Refeição.',
+      'No crédito aceitamos Visa, Elo, American Express, Mastercard e Diners Club International. No débito, Visa, Elo, Maestro e Mastercard. Também aceitamos vale-refeição Sodexo e Alelo.',
   },
   {
     topic: 'vagas_emprego',
@@ -267,13 +255,37 @@ const PRACINHA_FAQS = [
     topic: 'compras_fornecedor',
     category: 'geral',
     answer:
-      'Por aqui não recebemos link de compra nem pedido para adquirir produto. O material para avaliação vai para comprador@ideiaum.com.br. Nesse assunto há atendimento por telefone.',
+      'Por aqui não recebemos link de compra nem pedido para adquirir produto. O material para avaliação vai para comprador@ideiaum.com.br. Nesse assunto há atendimento por telefone. Banda ou artista envia material e valor de cachê pelo formulário de curadoria em https://forms.gle/qYspmAcsn78bSd7g6 .',
   },
   {
     topic: 'cancelamento_reserva',
     category: 'reserva',
     answer:
       'Se pedirem cancelamento, primeiro pergunte o motivo com calma e confirme se a pessoa quer mesmo cancelar. Quando couber, ofereça remarcar e lembre um benefício da casa. Só cancele depois que o cliente confirmar que quer cancelar de vez.',
+  },
+  {
+    topic: 'promocoes',
+    category: 'geral',
+    answer:
+      'Em dezembro a casa não tem promoções.',
+  },
+  {
+    topic: 'documento_entrada',
+    category: 'geral',
+    answer:
+      'Para entrar é preciso documento oficial com foto, físico ou no aplicativo. Foto ou print do documento não são aceitos. Estrangeiros apresentam passaporte ou documento oficial.',
+  },
+  {
+    topic: 'contatos',
+    category: 'geral',
+    answer:
+      'O telefone e WhatsApp de reservas é (11) 2305-0938, com atendimento todos os dias das 8h30 às 18h30. O Instagram é @pracinhadoseujustino, o e-mail é reservas@pracinhadoseujustino.com.br e o site é http://pracinhadoseujustino.com.br/ .',
+  },
+  {
+    topic: 'beneficios_programas',
+    category: 'geral',
+    answer:
+      'A casa tem parceria com o Duo Gourmet, do Banco Inter.',
   },
 ];
 
@@ -287,6 +299,9 @@ const LEGACY_TOPICS_TO_RETIRE = [
   'programacao_20_11',
   'programacao_21_11',
   'programacao_22_11',
+  // Data passada e promoções pausadas em dezembro: a ficha `promocoes` responde.
+  'programacao_27_11',
+  'promocoes_chopp',
 ];
 
 function detectPracinhaFaqTopics(normalized) {
@@ -297,7 +312,6 @@ function detectPracinhaFaqTopics(normalized) {
     if (topic && !topics.includes(topic)) topics.push(topic);
   };
 
-  if (/\b27\s*[/\-]\s*11\b/.test(text)) add('programacao_27_11');
   if (!topics.length && /\bsabad[oa]s?\b/.test(text)) {
     add('informacoes_sabado');
     if (/\b(mesa|mesas|bistro|assent|sentad|em pe|lugar|lugares|reserv\w*)\b/.test(text)) {
@@ -324,7 +338,11 @@ function detectPracinhaFaqTopics(normalized) {
   }
   if (/\b(despedida|pos[- ]?casamento|cha de lingerie)\b/.test(text)) add('beneficios_despedida');
   if (/\bhappy hour\b/.test(text)) add('happy_hour');
-  if (/\b(open chopp|double drink|chopp pela metade)\b/.test(text)) add('promocoes_chopp');
+  if (/\b(promoc\w*|promo|open chopp|open bar|double drink|chopp pela metade|em dobro|descontos?)\b/.test(text)) {
+    add('promocoes');
+  }
+  if (/\b(instagram|insta|site|telefone fixo|contato da casa)\b/.test(text)) add('contatos');
+  if (/\b(documento|rg|cnh|passaporte|identidade)\b/.test(text)) add('documento_entrada');
 
   return topics;
 }
