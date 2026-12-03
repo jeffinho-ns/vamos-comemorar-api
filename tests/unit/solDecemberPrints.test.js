@@ -212,3 +212,17 @@ describe('print Jeniffer: dúvidas seguidas não viram handoff', () => {
     assert.match(result.replyText, HANDOFF_RE);
   });
 });
+
+describe('confraternização: ficha de eventos corporativos entra no contexto', () => {
+  it('a palavra inteira aciona o tópico da ficha', () => {
+    for (const text of [
+      'Vocês fazem confraternização de empresa?',
+      'como funciona para confraternizações?',
+    ]) {
+      assert.ok(
+        detectFaqTopicsFromUserText(text, { establishmentId: 1 }).includes('eventos_corporativos'),
+        `tópico não detectado em: ${text}`
+      );
+    }
+  });
+});

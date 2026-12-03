@@ -476,7 +476,7 @@ function detectFaqTopicsFromUserText(text, options = {}) {
     topics.push('dias_frio');
   }
   if (
-    /\b(evento corporativo|confraterniz|pacote fechado|pacote de comidas|pacotes? para evento|formatos? de evento|festa da empresa|fazer um evento|realizar um evento)\b/.test(
+    /\b(evento corporativo|confraterniz\w*|pacote fechado|pacote de comidas|pacotes? para evento|formatos? de evento|festa da empresa|fazer um evento|realizar um evento)\b/.test(
       normalized
     )
   ) {

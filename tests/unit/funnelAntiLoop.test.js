@@ -119,3 +119,33 @@ test('pergunta corporativa não despeja formulário', () => {
   assert.match(q, /empresa/i);
   assert.doesNotMatch(q, /Nome:\nEmpresa:/);
 });
+
+test('pergunta do pacote corporativo não é confundida com pedido de e-mail', () => {
+  const askedCompanyAndContact = buildCorporateEventQuestion({
+    event_type: 'corporativo',
+    event_mode: 'pacote_fechado',
+    event_expectations: 'open bar e petiscos',
+  });
+  const state = {
+    establishment_id: 1,
+    event_type: 'corporativo',
+    event_mode: 'pacote_fechado',
+    event_expectations: 'open bar e petiscos',
+    company_name: 'Acme',
+  };
+  const nextQuestion = buildCorporateEventQuestion(state);
+  assert.match(nextQuestion, /retorno por WhatsApp, e-mail ou ligação/);
+  assert.equal(sameFunnelQuestion(nextQuestion, askedCompanyAndContact), false);
+
+  const result = breakRepeatedFunnelQuestion({
+    nextQuestion,
+    messageHistory: [
+      { role: 'assistant', content: askedCompanyAndContact },
+      { role: 'user', content: 'Acme' },
+    ],
+    workingState: state,
+    buildNextQuestion: buildCorporateEventQuestion,
+  });
+  assert.equal(result.replyText, nextQuestion);
+  assert.doesNotMatch(result.replyText, /Falta só o seu e-mail/);
+});

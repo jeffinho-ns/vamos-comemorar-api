@@ -139,29 +139,96 @@ describe('print Michelle: reserva fecha na data combinada', () => {
     assert.equal(result.workingState.reservation_date, confirmedIso);
   });
 
-  it('"Confraternização do trabalho" responde a pergunta de ocasião e vai para a observação', () => {
-    const state = {
-      establishment_id: 1,
-      client_name: 'Michelle Billett',
-      client_email: 'mcbillett@gmail.com',
-      data_nascimento: '1994-08-02',
-      reservation_date: futureFridayIso(),
-      reservation_time: '19:00',
-      quantidade_convidados: 25,
-      justino_zone: 'coberta',
-      area_label: 'área coberta',
-      area_id: 1,
-    };
-    const asked = (text) => [sol('É alguma data especial, tipo aniversário?'), user(text)];
+  const michelleState = () => ({
+    establishment_id: 1,
+    client_name: 'Michelle Billett',
+    client_email: 'mcbillett@gmail.com',
+    data_nascimento: '1994-08-02',
+    reservation_date: futureFridayIso(),
+    reservation_date_confirmed: true,
+    reservation_time: '19:00',
+    quantidade_convidados: 25,
+    justino_zone: 'coberta',
+    area_label: 'área coberta',
+    area_id: 1,
+  });
+  const OCCASION_QUESTION = 'É alguma data especial, tipo aniversário?';
+
+  it('resposta livre à pergunta de ocasião vai para a observação, sem repetir a pergunta', () => {
+    const state = michelleState();
+    const asked = (text) => [sol(OCCASION_QUESTION), user(text)];
     const occasion = (text) => parseOccasionFromUserText(text, state, asked(text));
 
-    assert.deepEqual(occasion('Confraternização do trabalho'), {
+    assert.deepEqual(occasion('Chá de bebê da minha irmã'), {
       occasion_declined: true,
-      observacoes: 'Ocasião: Confraternização do trabalho',
+      observacoes: 'Ocasião: Chá de bebê da minha irmã',
     });
     assert.deepEqual(occasion('Não'), { occasion_declined: true });
     assert.deepEqual(occasion('espera, quero mudar o horário'), {});
     assert.deepEqual(occasion('tem estacionamento?'), {});
     assert.deepEqual(occasion('kkkk'), {});
+  });
+
+  it('"Confraternização do trabalho" pergunta pacote fechado ou mesa, sem repetir a ocasião', async () => {
+    const state = michelleState();
+    const history = [sol(OCCASION_QUESTION), user('Confraternização do trabalho')];
+    const result = await agentTurn(history, state);
+
+    assert.match(result.replyText, /^Entendi, é uma confraternização\./);
+    assert.match(result.replyText, /pacote fechado/);
+    assert.match(result.replyText, /comandas individuais/);
+    assert.doesNotMatch(result.replyText, /data especial|Só confirmando o que você mandou/);
+    assert.equal(result.workingState.event_type, 'corporativo');
+    assert.equal(result.workingState.reservation_date, state.reservation_date);
+    assert.notEqual(result.handoffToEvents, true);
+  });
+
+  it('escolhendo a mesa, a confraternização segue como reserva normal na mesma data', async () => {
+    const state = michelleState();
+    const first = await agentTurn([sol(OCCASION_QUESTION), user('Confraternização do trabalho')], state);
+    const history = [
+      sol(OCCASION_QUESTION),
+      user('Confraternização do trabalho'),
+      sol(first.replyText),
+      user('mesa mesmo'),
+    ];
+    const second = await agentTurn(history, first.workingState);
+
+    assert.equal(second.workingState.event_mode, 'mesa');
+    assert.equal(second.workingState.reservation_date, state.reservation_date);
+    assert.match(second.replyText, /área descoberta/);
+    assert.doesNotMatch(second.replyText, /pacote fechado|data especial|Só confirmando o que você mandou/);
+    assert.notEqual(second.handoffToEvents, true);
+  });
+
+  it('escolhendo o pacote, a Sol coleta empresa e expectativa antes de passar para a equipe', async () => {
+    const state = michelleState();
+    const history = [sol(OCCASION_QUESTION), user('Confraternização do trabalho')];
+    let turn = await agentTurn(history, state);
+    const say = async (answer) => {
+      history.push(sol(turn.replyText), user(answer));
+      turn = await agentTurn(history, turn.workingState);
+      return turn;
+    };
+
+    await say('Pacote fechado');
+    assert.match(turn.replyText, /nome da empresa/);
+    assert.match(turn.replyText, /esperam do evento/);
+    assert.equal(turn.workingState.event_expectations, undefined);
+    assert.notEqual(turn.handoffToEvents, true);
+
+    await say('Empresa Acme Ltda');
+    assert.equal(turn.workingState.company_name, 'Acme Ltda');
+    assert.equal(turn.workingState.event_expectations, undefined);
+    assert.match(turn.replyText, /esperam do evento/);
+    assert.doesNotMatch(turn.replyText, /Falta só o seu e-mail/);
+    assert.notEqual(turn.handoffToEvents, true);
+
+    await say('Open bar e petiscos para a equipe toda, retorno por WhatsApp');
+    assert.equal(turn.workingState.event_expectations, 'Open bar e petiscos para a equipe toda, retorno por WhatsApp');
+    assert.equal(turn.workingState.contact_preference, 'whatsapp');
+    assert.equal(turn.workingState.reservation_date, state.reservation_date);
+    assert.match(turn.replyText, /equipe de eventos/);
+    assert.equal(turn.handoffToEvents, true);
   });
 });

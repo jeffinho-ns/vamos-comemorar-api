@@ -37,6 +37,9 @@ function classifyFunnelQuestionSlot(text) {
   ) {
     return 'area';
   }
+  // "…se prefere retorno por WhatsApp, e-mail ou ligação?" é a coleta do pacote de
+  // evento, não pedido de e-mail: só conta como repetição se a frase for a mesma.
+  if (/\bmontar a proposta\b|\bretorno por\b/.test(t)) return '';
   const asksEmail = /\be ?mail\b/.test(t);
   const asksBirth = /\bnascimento\b|\bnasceu\b|\bmaior de 18\b|\b18\b.*\bnasc/.test(t);
   const asksName = /\bnome completo\b|\bseu nome\b|\bqual o seu nome\b/.test(t);

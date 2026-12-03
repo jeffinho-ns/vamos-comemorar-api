@@ -408,7 +408,7 @@ function detectSeuJustinoFaqTopics(normalized) {
   }
 
   if (
-    /\b(evento corporativo|confraterniz|pacote fechado|festa da empresa|fazer um evento|realizar um evento)\b/.test(
+    /\b(evento corporativo|confraterniz\w*|pacote fechado|festa da empresa|fazer um evento|realizar um evento)\b/.test(
       text
     )
   ) {
