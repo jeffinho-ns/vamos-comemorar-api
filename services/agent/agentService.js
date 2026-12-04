@@ -1855,6 +1855,16 @@ async function runAgentTurn({
       : {}
   );
   workingState = inferAvailabilityCheckedFromHistory(workingState, messageHistory, context);
+  const exclusiveGuard = evaluateWorkingStateSlot(workingState);
+  if (exclusiveGuard.reason === 'exclusive_event') {
+    return {
+      replyText: exclusiveGuard.replyText,
+      workingState,
+      toolTrace: [],
+      preReservationResult: null,
+      guestListLink: null,
+    };
+  }
   if (
     looksLikeClosingThanks(userText) &&
     (reservationAlreadyCreated(workingState) || lastAssistantClosedReservation(messageHistory))

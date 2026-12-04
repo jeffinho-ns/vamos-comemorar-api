@@ -17,6 +17,7 @@ const {
 const { resolvePracinhaGuestArea } = require('./pracinhaReservationAreas');
 const { resolveReservaRooftopGuestZone } = require('./reservaRooftopReservationAreas');
 const { reservationAreaQuestion } = require('./reservationAreaQuestion');
+const { pracinhaExclusiveNotice } = require('./pracinhaExclusiveEvents');
 const { parseOrdinalAreaChoice, areaAnswerAfterQuestion } = require('./funnelAntiLoop');
 const { looksLikeHousePhotoAsk } = require('../flyer/flyerAssetCatalog');
 const {
@@ -558,12 +559,18 @@ function buildIdentityBundleQuestion(missing = [], workingState = {}) {
   return `Qual seu ${joinAskList(asks)}?`;
 }
 
+function withExclusiveNotice(state, question) {
+  const notice = pracinhaExclusiveNotice(state);
+  if (!notice || !question) return question;
+  return `${notice} ${question}`;
+}
+
 function buildNextFieldQuestion(workingState = {}) {
   const state = workingState && typeof workingState === 'object' ? workingState : {};
   const missing = getReservationMissingFields(state);
   if (missing.includes('reservation_date_confirm')) {
     const label = state.pending_reservation_date_label || state.pending_reservation_date_iso;
-    return `Só confirmando: é para ${label}? (sim/não)`;
+    return withExclusiveNotice(state, `Só confirmando: é para ${label}? (sim/não)`);
   }
   if (state.pending_birth_md && missing.includes('data_nascimento')) {
     return buildBirthYearQuestion(state.pending_birth_md);
@@ -575,7 +582,9 @@ function buildNextFieldQuestion(workingState = {}) {
   if (missing.includes('establishment_id')) return MISSING_FIELD_PROMPTS.establishment_id;
 
   const operationalMissing = OPERATIONAL_ASK_ORDER.filter((key) => missing.includes(key));
-  if (operationalMissing.length > 0) return buildOperationalBundleQuestion(missing);
+  if (operationalMissing.length > 0) {
+    return withExclusiveNotice(state, buildOperationalBundleQuestion(missing));
+  }
 
   // Área vem depois do slot operacional e ANTES de observação/fechamento —
   // senão, com nome/e-mail/nascimento já preenchidos, a Sol pula a área e trava.

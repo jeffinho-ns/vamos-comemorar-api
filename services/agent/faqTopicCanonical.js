@@ -526,6 +526,8 @@ function extractAboutSubjectTopic(text, options = {}) {
 function isInformationalFaqTurn(text) {
   const normalized = normalizeInboundText(text);
   if (!normalized) return false;
+  // "Tem disponibilidade para o dia 11/12" pede vaga, mesmo que a data tenha ficha.
+  if (looksLikeAvailabilityAsk(text)) return false;
 
   if (looksLikeEventProgramQuestion(text)) return true;
   if (looksLikeEventTicketQuestion(text)) return true;

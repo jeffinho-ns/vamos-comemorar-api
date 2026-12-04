@@ -3,6 +3,7 @@ const {
   formatDayWindows,
   ESTABLISHMENT_DEFAULT_NAMES,
 } = require('../operationalHours/defaultWeeklySchedule');
+const { evaluatePracinhaExclusiveEvent } = require('./pracinhaExclusiveEvents');
 
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const FRIDAY = 5;
@@ -168,6 +169,14 @@ function evaluateWorkingStateSlot(workingState = {}, weeklyHours) {
   }
   const weekday = weekdayFromIso(dateIso);
   if (weekday == null) return { ok: true, skipped: true };
+  if (timeHHmm) {
+    const exclusive = evaluatePracinhaExclusiveEvent({
+      establishmentId,
+      dateIso,
+      timeHHmm,
+    });
+    if (exclusive) return exclusive;
+  }
   const weekly = resolveWeeklyHours(establishmentId, weeklyHours);
   const day = weekly.find((row) => Number(row.weekday) === weekday);
   if (day && day.is_open && !timeHHmm) {

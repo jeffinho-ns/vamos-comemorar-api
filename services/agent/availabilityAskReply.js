@@ -25,6 +25,8 @@ function buildAvailabilityAskReply({ userText, workingState = {} } = {}) {
   }
   const question = buildNextFieldQuestion(workingState);
   if (!question) return null;
+  // Nos dias de casa exclusiva a próxima pergunta já explica o horário liberado.
+  if (/fica exclusiva para um evento/.test(question)) return question;
 
   const labels = formatReservationDateLabels(iso);
   const day = labels.weekdayWithDate || labels.fullDate || iso;

@@ -4,6 +4,7 @@
  */
 
 const PRACINHA_ESTABLISHMENT_ID = 8;
+const { pracinhaExclusiveEventsAnswer } = require('./pracinhaExclusiveEvents');
 
 const PRACINHA_FAQS = [
   {
@@ -264,6 +265,11 @@ const PRACINHA_FAQS = [
       'Se pedirem cancelamento, primeiro pergunte o motivo com calma e confirme se a pessoa quer mesmo cancelar. Quando couber, ofereça remarcar e lembre um benefício da casa. Só cancele depois que o cliente confirmar que quer cancelar de vez.',
   },
   {
+    topic: 'eventos_exclusivos_dezembro',
+    category: 'evento',
+    answer: pracinhaExclusiveEventsAnswer(),
+  },
+  {
     topic: 'promocoes',
     category: 'geral',
     answer:
@@ -338,6 +344,9 @@ function detectPracinhaFaqTopics(normalized) {
   }
   if (/\b(despedida|pos[- ]?casamento|cha de lingerie)\b/.test(text)) add('beneficios_despedida');
   if (/\bhappy hour\b/.test(text)) add('happy_hour');
+  if (/\b(?:11|17)[\/.\-]12\b|\bevento exclusivo\b|\bcasa exclusiva\b/.test(text)) {
+    add('eventos_exclusivos_dezembro');
+  }
   if (/\b(promoc\w*|promo|open chopp|open bar|double drink|chopp pela metade|em dobro|descontos?)\b/.test(text)) {
     add('promocoes');
   }
