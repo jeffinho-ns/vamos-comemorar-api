@@ -7,6 +7,8 @@
  */
 
 const { looksLikeCustomerQuestion, normalizeInboundText } = require('./faqTopicCanonical');
+const { resolveJustinoGuestZone, applyJustinoZonePatch } = require('./seuJustinoReservationAreas');
+const { resolvePracinhaGuestArea } = require('./pracinhaReservationAreas');
 
 function fold(text) {
   return String(text || '')
@@ -26,17 +28,7 @@ function lastAssistantText(messageHistory = []) {
 function classifyFunnelQuestionSlot(text) {
   const t = fold(text);
   if (!t) return '';
-  if (
-    (t.includes('coberta') && t.includes('descoberta')) ||
-    (t.includes('balcao') && t.includes('praca')) ||
-    (t.includes('interna') && t.includes('externa')) ||
-    (t.includes('deck') && t.includes('bar central')) ||
-    t.includes('qual area') ||
-    t.includes('prefere a area') ||
-    t.includes('prefere area')
-  ) {
-    return 'area';
-  }
+  if (looksLikeAreaQuestion(text)) return 'area';
   // "…se prefere retorno por WhatsApp, e-mail ou ligação?" é a coleta do pacote de
   // evento, não pedido de e-mail: só conta como repetição se a frase for a mesma.
   if (/\bmontar a proposta\b|\bretorno por\b/.test(t)) return '';
@@ -152,13 +144,17 @@ function pickAreaOptionByIndex(establishmentId, index) {
 }
 
 function looksLikeAreaQuestion(text) {
-  const t = fold(text);
+  // O resumo anterior à pergunta pode mencionar as duas zonas (por exemplo,
+  // quando não há mesas), sem que a próxima pergunta seja uma escolha de área.
+  const sentences = String(text || '').split(/[.!?\n]+/).filter((part) => part.trim());
+  const t = fold(sentences.at(-1));
   return (
-    (t.includes('coberta') && t.includes('descoberta')) ||
+    (/\bcoberta\b/.test(t) && /\bdescoberta\b/.test(t)) ||
     (t.includes('balcao') && t.includes('praca')) ||
     (t.includes('interna') && t.includes('externa')) ||
     (t.includes('deck') && t.includes('bar central')) ||
-    t.includes('qual area combina') ||
+    t.includes('qual area') ||
+    t.includes('qual espaco') ||
     t.includes('prefere a area') ||
     t.includes('prefere area')
   );
@@ -173,19 +169,17 @@ function parseShortAreaAnswer(userText, establishmentId) {
   const raw = String(userText || '').trim();
   if (!raw) return null;
   if (/^\s*[123]\s*[).:-]?\s*$/.test(raw)) {
-    return pickAreaOptionByIndex(establishmentId, Number(raw));
+    return pickAreaOptionByIndex(establishmentId, Number(raw[0]));
   }
   const t = fold(raw);
   const id = Number(establishmentId);
   if (id === 1) {
-    if (/\bcoberta|cobert[oa]|dentro|interna\b/.test(t)) {
-      return { justino_zone: 'coberta', area_label: 'área coberta', area_preferida: 'área coberta', area_id: 1 };
-    }
-    if (/\bdescoberta|descobert[oa]|fora|externa|ar livre\b/.test(t)) {
-      return { justino_zone: 'descoberta', area_label: 'área descoberta', area_preferida: 'área descoberta', area_id: 2 };
-    }
+    const zone = resolveJustinoGuestZone(t);
+    return zone ? applyJustinoZonePatch(zone) : null;
   }
   if (id === 8) {
+    const area = resolvePracinhaGuestArea(raw);
+    if (area) return { area_label: area.label, area_preferida: area.label };
     if (/\bbalcao|bar\b/.test(t)) return { area_label: 'Balcão', area_preferida: 'Balcão' };
     if (/\bpraca|pracinha\b/.test(t)) return { area_label: 'Praça', area_preferida: 'Praça' };
   }
@@ -220,15 +214,24 @@ function parseOrdinalAreaChoice(userText, workingState = {}, messageHistory = []
   const raw = String(userText || '').trim();
   if (!/^\s*[123]\s*[).:-]?\s*$/.test(raw)) return {};
   if (!looksLikeAreaQuestion(lastAssistantText(messageHistory))) return {};
-  const patch = pickAreaOptionByIndex(workingState.establishment_id, Number(raw));
+  const patch = pickAreaOptionByIndex(workingState.establishment_id, Number(raw[0]));
   if (!patch) return {};
   return { ...patch, pending_justino_zone: false };
 }
 
-function buildHelpfulReformulation(slot) {
+function areaAnswerAfterQuestion(userText, establishmentId, messageHistory) {
+  if (!looksLikeAreaQuestion(lastAssistantText(messageHistory)) || isCustomerQuestionTurn(userText)) return null;
+  return parseShortAreaAnswer(userText, establishmentId);
+}
+
+function buildHelpfulReformulation(slot, establishmentId) {
   switch (slot) {
-    case 'area':
-      return 'Me diz rapidinho qual espaço você prefere (por exemplo, área coberta ou descoberta) que eu já sigo com a sua reserva.';
+    case 'area': {
+      const options = [1, 2, 3].map((n) => pickAreaOptionByIndex(establishmentId, n)?.area_label).filter(Boolean);
+      if (!options.length) return 'Qual espaço da casa você prefere para a sua reserva?';
+      const labels = `${options.slice(0, -1).join(', ')} ou ${options.at(-1)}`;
+      return `Pode me dizer só o nome. Qual espaço você prefere: ${labels}?`;
+    }
     case 'reservation_time':
       return 'Me manda só o horário de chegada (tipo 19h ou 20h) pra eu conferir a mesa pra você.';
     case 'quantidade_convidados':
@@ -314,7 +317,7 @@ function breakRepeatedFunnelQuestion({
   }
 
   return {
-    replyText: buildHelpfulReformulation(classifyFunnelQuestionSlot(nextQuestion)),
+    replyText: buildHelpfulReformulation(classifyFunnelQuestionSlot(nextQuestion), nextState.establishment_id),
     workingState: nextState,
     brokeLoop: true,
   };
@@ -328,6 +331,7 @@ module.exports = {
   isCustomerQuestionTurn,
   parseOrdinalAreaChoice,
   parseShortAreaAnswer,
+  areaAnswerAfterQuestion,
   breakRepeatedFunnelQuestion,
   looksLikeAreaQuestion,
   lastAssistantText,

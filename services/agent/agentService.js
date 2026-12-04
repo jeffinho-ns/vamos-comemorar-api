@@ -91,7 +91,9 @@ const {
   shouldCreateNormalReservationForEvent,
   buildCorporateEventQuestion,
 } = require('./corporateEventFunnel');
-const { breakRepeatedFunnelQuestion } = require('./funnelAntiLoop');
+const {
+  breakRepeatedFunnelQuestion, areaAnswerAfterQuestion, fold,
+} = require('./funnelAntiLoop');
 const { evaluateWorkingStateSlot } = require('./reservationSlotGuard');
 const { humanizeCreateError } = require('./reservationCreateError');
 const { buildGuestListSecondMessage } = require('../whatsappReservationService');
@@ -161,14 +163,16 @@ async function maybeReplyFromFunnelData({
   textFieldPatch,
   informationalOnly,
 }) {
-  if (informationalOnly) return null;
-  if (
-    looksLikeHousePhotoAsk(userText) ||
-    looksLikeCustomerQuestion(userText) ||
-    shouldPrioritizeFaqForCurrentTurn(userText)
-  ) {
-    return null;
-  }
+  if (looksLikeHousePhotoAsk(userText) || looksLikeCustomerQuestion(userText)) return null;
+  // O receptor do WhatsApp já incorpora a mensagem ao estado. A mesma área
+  // nas duas leituras não significa que o cliente deixou de responder.
+  const choice = areaAnswerAfterQuestion(userText, workingState.establishment_id, messageHistory)?.area_label;
+  const answeredArea = Boolean(choice && choice === workingState.area_label);
+  // "Mesas Redondas" também aciona a FAQ de mesas. Só a escolha nominal tem
+  // precedência sobre a FAQ; "valor das mesas redondas" continua sendo dúvida.
+  const name = fold(userText).replace(/^(?:(?:prefiro|quero|pode ser) )?(?:(?:a|as|o|os|no|na) )?/, '');
+  const namedChoice = answeredArea && name && ` ${fold(choice)} `.includes(` ${name} `);
+  if ((informationalOnly || shouldPrioritizeFaqForCurrentTurn(userText)) && !namedChoice) return null;
   if (
     isCorporateEventState(workingState) &&
     (shouldAskCorporateMode(workingState) || shouldCollectCorporatePackage(workingState))
@@ -180,14 +184,15 @@ async function maybeReplyFromFunnelData({
     if (nextVal == null || nextVal === '') return false;
     return String(nextVal) !== String(previousWorkingState?.[key] ?? '');
   });
-  if (!advanced) return null;
+  if (!advanced && !answeredArea) return null;
   if (!isReservationFunnelInProgress(workingState, messageHistory)) return null;
   if (reservationFunnelIsComplete(workingState) && !shouldAskOccasion(workingState)) return null;
 
   let state = workingState;
   let toolTrace = [];
   const beforeCheck = String(state.availability_checked_for || '');
-  if (pool) {
+  const awaitingDate = answeredArea && state.pending_reservation_date_iso && !state.reservation_date;
+  if (pool && !awaitingDate) {
     const ensured = await ensureAvailabilityChecked({
       pool,
       workingState: state,
@@ -210,7 +215,8 @@ async function maybeReplyFromFunnelData({
   const checkedNow =
     toolTrace.length > 0 && String(state.availability_checked_for || '') !== beforeCheck;
   const lastResult = toolTrace[toolTrace.length - 1]?.result;
-  if (checkedNow && lastResult?.capacidade?.pode_reservar === false) {
+  if (checkedNow && (lastResult?.capacidade?.pode_reservar === false ||
+    lastResult?.is_open === false || lastResult?.party_size_allowed === false)) {
     return {
       replyText:
         synthesizeAvailabilityFromToolResult(lastResult) ||
@@ -224,8 +230,9 @@ async function maybeReplyFromFunnelData({
 
   const time = String(state.reservation_time || '').slice(0, 5);
   const party = Number(state.quantidade_convidados);
-  const lead =
-    checkedNow && time
+  const lead = answeredArea
+    ? (choice === 'qualquer' ? 'Anotei que você não tem preferência de área.' : `Anotei sua preferência: ${choice}.`)
+    : checkedNow && time && lastResult?.capacidade?.pode_reservar === true
       ? `Perfeito, temos disponibilidade às ${time}${
           Number.isFinite(party) && party > 0 ? ` para ${party} pessoas` : ''
         }.`

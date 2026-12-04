@@ -64,11 +64,13 @@ function resolveJustinoGuestZone(text) {
     return 'qualquer';
   }
   const descoberta =
+    /^(?:(?:a|na|la) (?:de )?)?fora$/.test(normalized.trim()) ||
     /\b(descoberta|descoberto|quintal|area externa|parte externa|lado de fora|ar livre)\b/.test(
       normalized
     ) ||
     (/\b(externa|externo)\b/.test(normalized) && !/\b(interna|interno|coberta)\b/.test(normalized));
   const coberta =
+    /^(?:(?:a|na|la) (?:de )?)?dentro$/.test(normalized.trim()) ||
     /\b(coberta|coberto|area interna|parte interna|salao|lounge|lado de dentro)\b/.test(normalized) ||
     (/\b(interna|interno)\b/.test(normalized) && !/\b(externa|externo|descoberta|quintal)\b/.test(normalized));
   if (descoberta && coberta) return null;

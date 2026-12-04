@@ -5,6 +5,7 @@ const {
   buildTodayCalendarLabels,
 } = require('../../nlp/dateResolver');
 const { isInformationalFaqTurn } = require('./faqTopicCanonical');
+const { areaAnswerAfterQuestion } = require('./funnelAntiLoop');
 
 function looksLikeReservationIntent(text) {
   const normalized = String(text || '')
@@ -145,6 +146,12 @@ function buildReservationDateHint({
     return { patch: {}, promptBlock: calendarBase, confirmed: false };
   }
 
+  // "Descoberta" ou "pode ser a descoberta" responde à área, não confirma
+  // uma sexta pendente nem autoriza reinterpretar uma data antiga do histórico.
+  if (state.pending_reservation_date_iso && !state.reservation_date_confirmed &&
+      areaAnswerAfterQuestion(text, state.establishment_id, messageHistory) && !resolveDateFromText(text).ok) {
+    return { patch: {}, promptBlock: calendarBase, confirmed: false };
+  }
   if (
     isAffirmativeConfirmation(text) &&
     state.pending_reservation_date_iso &&

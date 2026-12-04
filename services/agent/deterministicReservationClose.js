@@ -15,8 +15,8 @@ const {
   isReservaRooftopEstablishment,
   resolveReservaRooftopGuestZone,
   isCreatableRooftopAreaLabel,
-  guestAreaPromptForClient: rooftopGuestAreaPrompt,
 } = require('./reservaRooftopReservationAreas');
+const { reservationAreaQuestion } = require('./reservationAreaQuestion');
 const { mergeWorkingState, extractWorkingStatePatchFromToolResult } = require('./agentMemoryService');
 const { recordZeroTokenPath } = require('./aiUsageRepository');
 
@@ -149,13 +149,7 @@ function resolveLabelFromHighlineSnapshot(snapshot, preferred = '') {
 }
 
 function areaChoiceReply(establishmentId) {
-  const id = Number(establishmentId);
-  if (id === 8) return 'No Pracinha, prefere o Balcão ou a Praça?';
-  if (id === 9) return rooftopGuestAreaPrompt();
-  if (id === 7) {
-    return 'Qual área combina melhor pra você: Deck - Mesas, Deck - Mesas Redondas ou Bar Central?';
-  }
-  return 'Você prefere a área coberta ou a área descoberta?';
+  return reservationAreaQuestion(establishmentId) || 'Qual espaço da casa você prefere para a sua reserva?';
 }
 
 function buildCreatePreReservaArgs(workingState = {}, context = {}, areaLabel = '') {

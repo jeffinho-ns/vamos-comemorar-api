@@ -11,17 +11,13 @@ const { resolveHighlineSubarea } = require('./highlineReservationAreas');
 const {
   resolveJustinoGuestZone,
   resolveJustinoSubarea,
-  guestZoneLabel,
-  guestZonePromptForClient,
   applyJustinoZonePatch,
   zoneOfferedInAssistantText,
 } = require('./seuJustinoReservationAreas');
 const { resolvePracinhaGuestArea } = require('./pracinhaReservationAreas');
-const {
-  resolveReservaRooftopGuestZone,
-  guestAreaPromptForClient: rooftopGuestAreaPrompt,
-} = require('./reservaRooftopReservationAreas');
-const { parseOrdinalAreaChoice } = require('./funnelAntiLoop');
+const { resolveReservaRooftopGuestZone } = require('./reservaRooftopReservationAreas');
+const { reservationAreaQuestion } = require('./reservationAreaQuestion');
+const { parseOrdinalAreaChoice, areaAnswerAfterQuestion } = require('./funnelAntiLoop');
 const { looksLikeHousePhotoAsk } = require('../flyer/flyerAssetCatalog');
 const {
   looksLikeCorporateEvent,
@@ -496,13 +492,6 @@ function getReservationMissingFields(workingState = {}) {
   return missing;
 }
 
-const AREA_QUESTION_BY_ESTABLISHMENT = {
-  1: guestZonePromptForClient(),
-  7: 'Qual área combina melhor pra você: Deck - Mesas, Deck - Mesas Redondas ou Bar Central?',
-  8: 'No Pracinha, prefere o Balcão ou a Praça?',
-  9: rooftopGuestAreaPrompt(),
-};
-
 const OPERATIONAL_ASK_ORDER = ['reservation_date', 'reservation_time', 'quantidade_convidados'];
 const IDENTITY_ASK_ORDER = ['client_name', 'client_email', 'client_phone', 'data_nascimento'];
 
@@ -590,7 +579,7 @@ function buildNextFieldQuestion(workingState = {}) {
 
   // Área vem depois do slot operacional e ANTES de observação/fechamento —
   // senão, com nome/e-mail/nascimento já preenchidos, a Sol pula a área e trava.
-  const areaQuestion = AREA_QUESTION_BY_ESTABLISHMENT[Number(state.establishment_id)];
+  const areaQuestion = reservationAreaQuestion(state.establishment_id);
   if (areaQuestion && !hasReservationArea(state)) return areaQuestion;
 
   const identityMissing = IDENTITY_ASK_ORDER.filter((key) => missing.includes(key));
@@ -1051,7 +1040,8 @@ function parseReservationFieldsFromUserText(userText, workingState = {}, message
   } else if (
     isAffirmativeConfirmation(text) &&
     workingState.pending_reservation_date_iso &&
-    workingState.reservation_date_confirmed !== true
+    workingState.reservation_date_confirmed !== true &&
+    !areaAnswerAfterQuestion(text, workingState.establishment_id, messageHistory)
   ) {
     patch.reservation_date = workingState.pending_reservation_date_iso;
     patch.reservation_date_confirmed = true;
