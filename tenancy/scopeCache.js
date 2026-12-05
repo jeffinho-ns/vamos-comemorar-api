@@ -85,6 +85,7 @@ function buildUserCacheKey(user) {
     String(user.email || '').toLowerCase(),
     user.is_super_admin === true ? 'sa1' : 'sa0',
     user.organization_id ?? '',
+    user.active_organization_id ?? '',
   ].join('|');
 }
 

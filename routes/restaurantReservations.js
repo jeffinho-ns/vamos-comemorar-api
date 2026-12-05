@@ -40,6 +40,7 @@ module.exports = (pool) => {
   // SaaS multi-tenant: identifica o usuário se houver token e OBSERVA acesso por tenant.
   // INERTE enquanto SAAS_MODE != observe/on — não bloqueia nada (ver tenancy/README.md).
   router.use(optionalAuth);
+  router.use(require('../commercial/publicationGate').publicationMiddleware(pool, 'reservas'));
   router.use(tenantMiddleware());
   router.use(requireModule('reservas'));
   router.use(reservasPermissionMiddleware);

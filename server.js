@@ -421,6 +421,7 @@ app.use('/api/promoter-eventos', promoterEventosRoutes(pool));
 
 // Endpoint de teste do Cloudinary (apenas para diagnóstico)
 app.get('/test-cloudinary', async (req, res) => {
+  if (require('./security/diagnosticGate').denyDiagnostic(req, res)) return;
   try {
     const cloudinaryService = require('./services/cloudinaryService');
     
@@ -489,6 +490,7 @@ app.get('/test-cloudinary', async (req, res) => {
 
 // Endpoint de teste do Firebase Storage (Admin) - útil para validar env no Render
 app.get('/test-firebase-storage', async (req, res) => {
+  if (require('./security/diagnosticGate').denyDiagnostic(req, res)) return;
   try {
     const firebaseStorage = require('./services/firebaseStorageAdminService');
 
@@ -536,9 +538,10 @@ app.get('/test-firebase-storage', async (req, res) => {
 });
 
 
-// Socket.IO: permitir que clientes (ex.: páginas de check-in) entrem nas salas por guest_list_id para receber convidado_checkin em tempo real
-// e sala rooftop_flow para a página Fluxo Rooftop receber atualizações em tempo real quando um check-in é feito
+// Socket.IO: check-in e fluxo rooftop continuam nas salas já usadas pelas páginas.
+// A inbox só entra em sala depois de um JWT válido e do escopo do usuário.
 const { getRoomName } = require('./utils/rooftopFlowSocket');
+const { verifySocketUser, joinInboxRooms } = require('./security/inboxRealtime');
 
 io.on('connection', (socket) => {
   socket.on('join_guest_list', (guestListId) => {
@@ -557,8 +560,15 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('join_whatsapp_inbox', () => {
-    socket.join('whatsapp_inbox');
+  socket.on('join_whatsapp_inbox', async () => {
+    const user = verifySocketUser(socket);
+    if (!user) return;
+    socket.data.user = user;
+    try {
+      await joinInboxRooms(socket, pool);
+    } catch (err) {
+      console.error('[inbox] ingresso na sala recusado:', err.message);
+    }
   });
 
   socket.on('join_cardapio', (payload) => {

@@ -1,6 +1,6 @@
 require('dotenv').config();
 const jwt = require('jsonwebtoken');
-const SECRET_KEY = process.env.JWT_SECRET || 'chave_secreta';
+const { getJwtSecret } = require('../security/jwtSecret');
 
 function auth(req, res, next) {
     const authHeader = req.headers['authorization'];
@@ -14,7 +14,17 @@ function auth(req, res, next) {
         });
     }
 
-    jwt.verify(token, SECRET_KEY, (err, user) => {
+    let secret;
+    try {
+        secret = getJwtSecret();
+    } catch (_) {
+        return res.status(503).json({
+            message: 'Autenticação indisponível',
+            error: 'JWT_CONFIG_UNSAFE',
+        });
+    }
+
+    jwt.verify(token, secret, (err, user) => {
         if (err) {
             console.error(`❌ Token inválido para ${req.method} ${req.path}:`, err.message);
             return res.status(403).json({ 

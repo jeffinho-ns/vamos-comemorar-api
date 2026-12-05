@@ -270,8 +270,11 @@ async function tryAutoSubmitReservation(pool, app, row, params) {
     payload: { source: 'stuck_resolver_auto' },
   });
 
-  const io = app?.get?.('socketio');
-  if (io) io.to('whatsapp_inbox').emit('whatsapp_inbox_update', { type: 'stuck_auto_completed' });
+  const { emitInboxUpdate } = require('../security/inboxRealtime');
+  emitInboxUpdate(app?.get?.('socketio'), {
+    type: 'stuck_auto_completed',
+    establishmentId: Number(params.establishment_id) || null,
+  });
 
   return { ok: true, reservationId: reservationRow.id };
 }

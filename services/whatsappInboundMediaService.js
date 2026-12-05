@@ -9,13 +9,11 @@ const cloudinaryService = require('./cloudinaryService');
 const { downloadMedia } = require('./whatsappService');
 
 function emitInbox(app, payload) {
-  const io = app?.get?.('socketio');
-  if (io) {
-    io.to('whatsapp_inbox').emit('whatsapp_inbox_update', {
-      type: payload?.type || 'refresh',
-      wa_id: payload?.wa_id || null,
-    });
-  }
+  const { emitInboxUpdate } = require('../security/inboxRealtime');
+  emitInboxUpdate(app?.get?.('socketio'), {
+    type: payload?.type || 'refresh',
+    establishmentId: payload?.establishmentId || payload?.establishment_id,
+  });
 }
 
 function extractContactName(payload) {
@@ -72,7 +70,7 @@ async function handleInboundMedia(pool, app, { waId, payload, media }) {
     console.warn('[inboundMedia] upsertContact falhou:', e.message);
   }
 
-  emitInbox(app, { type: 'inbound', wa_id: waId });
+  emitInbox(app, { type: 'inbound', establishmentId: conversation?.establishment_id });
   return saved;
 }
 

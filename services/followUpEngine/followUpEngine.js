@@ -97,10 +97,11 @@ async function sendReservationFollowup(pool, app, reservation, followupType, mes
     });
   }
 
-  const io = app?.get?.('socketio');
-  if (io) {
-    io.to('whatsapp_inbox').emit('whatsapp_inbox_update', { type: followupType });
-  }
+  const { emitInboxUpdate } = require('../security/inboxRealtime');
+  emitInboxUpdate(app?.get?.('socketio'), {
+    type: followupType,
+    establishmentId: reservation?.establishment_id || conversation?.establishment_id,
+  });
   return true;
 }
 

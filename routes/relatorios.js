@@ -7,14 +7,41 @@
 
 const express = require('express');
 const router = express.Router();
+const authenticateToken = require('../middleware/auth');
+const tenantMiddleware = require('../tenancy/tenantMiddleware');
 
 module.exports = (pool) => {
+  router.use(authenticateToken);
+  router.use(tenantMiddleware());
+
+  function denyOutsideScope(req, res, establishmentId) {
+    if (!req.tenant || req.tenant.isAdmin === true) return false;
+    const id = Number(establishmentId);
+    const ids = req.tenant.establishmentIds || [];
+    if (!Number.isFinite(id) || id <= 0 || !ids.includes(id)) {
+      res.status(403).json({ success: false, error: 'Acesso negado ao estabelecimento.' });
+      return true;
+    }
+    return false;
+  }
+
   /**
    * GET /api/relatorios/estabelecimentos
    * Retorna estabelecimentos (places + bars) para o seletor
    */
   router.get('/estabelecimentos', async (req, res) => {
     try {
+      const scoped = !(req.tenant && req.tenant.isAdmin === true);
+      const ids = scoped ? req.tenant?.establishmentIds || [] : [];
+      if (scoped && ids.length === 0) {
+        return res.json({ success: true, estabelecimentos: [] });
+      }
+      const params = [];
+      let scopeSql = '';
+      if (scoped) {
+        params.push(ids);
+        scopeSql = 'AND e.id_place = ANY($1::int[])';
+      }
       const r = await pool.query(`
         SELECT DISTINCT e.id_place as id, COALESCE(b.name, p.name) as nome
         FROM eventos e
@@ -26,8 +53,9 @@ module.exports = (pool) => {
              WHERE est.status = 'archived'
                AND (est.legacy_place_id = p.id OR est.legacy_bar_id = b.id)
           )
+          ${scopeSql}
         ORDER BY nome
-      `);
+      `, params);
       const estabelecimentos = (r.rows || []).map((row) => ({ id: row.id, nome: row.nome }));
       res.json({ success: true, estabelecimentos });
     } catch (e) {
@@ -47,7 +75,14 @@ module.exports = (pool) => {
                FROM eventos e WHERE 1=1`;
       const params = [];
       let i = 1;
-      if (establishment_id) {
+      const scoped = !(req.tenant && req.tenant.isAdmin === true);
+      if (scoped) {
+        const ids = req.tenant?.establishmentIds || [];
+        if (!ids.length) return res.json({ success: true, eventos: [] });
+        if (establishment_id && denyOutsideScope(req, res, establishment_id)) return;
+        q += ` AND e.id_place = ANY($${i++}::int[])`;
+        params.push(ids);
+      } else if (establishment_id) {
         q += ` AND e.id_place = $${i++}`;
         params.push(establishment_id);
       }
@@ -85,9 +120,15 @@ module.exports = (pool) => {
         let relatorio = {};
 
         if (tipo === 'evento' && evento_id) {
-          relatorio = await gerarRelatorioEvento(client, parseInt(evento_id, 10));
+          const eventoId = parseInt(evento_id, 10);
+          if (!(req.tenant && req.tenant.isAdmin === true)) {
+            const ev = await client.query(`SELECT id_place FROM eventos WHERE id = $1`, [eventoId]);
+            if (denyOutsideScope(req, res, ev.rows[0] && ev.rows[0].id_place)) return;
+          }
+          relatorio = await gerarRelatorioEvento(client, eventoId);
         } else if (tipo === 'periodo') {
           const estId = establishment_id ? parseInt(establishment_id, 10) : 7;
+          if (!(req.tenant && req.tenant.isAdmin === true) && denyOutsideScope(req, res, estId)) return;
           const di = data_inicio || '2025-11-28';
           const df = data_fim || new Date().toISOString().split('T')[0];
           relatorio = await gerarRelatorioPeriodo(client, estId, di, df);

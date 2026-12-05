@@ -1,7 +1,7 @@
 'use strict';
 
 const jwt = require('jsonwebtoken');
-const SECRET_KEY = process.env.JWT_SECRET || 'chave_secreta';
+const { getJwtSecret } = require('../security/jwtSecret');
 
 /**
  * Autenticação opcional: se houver Bearer válido, popula req.user;
@@ -16,7 +16,14 @@ function optionalAuth(req, res, next) {
 
   if (!token) return next();
 
-  jwt.verify(token, SECRET_KEY, (err, user) => {
+  let secret;
+  try {
+    secret = getJwtSecret();
+  } catch (_) {
+    return next();
+  }
+
+  jwt.verify(token, secret, (err, user) => {
     if (!err && user) req.user = user;
     next();
   });

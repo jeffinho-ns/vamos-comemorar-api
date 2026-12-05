@@ -3,15 +3,14 @@
 /**
  * requireModule('reservas') — enforcement de RECEITA (módulo contratado).
  *
- * FAIL-OPEN: com SAAS_MODE off/observe, libera (e em observe loga o que
- * bloquearia). Só barra de fato com SAAS_MODE on. NÃO está plugado ainda.
- *
- * Uso futuro (em cada router, após authenticateToken):
- *   router.use(requireModule('reservas'))
+ * Com SAAS_MODE off, não bloqueia. Em observe, registra e segue.
+ * Com SAAS_MODE on, responde 403 quando o módulo não está no contrato.
+ * Anônimo continua na política pública da rota.
  */
 
 const { isSaasEnforced, isSaasObserving } = require('./featureFlags');
 const { resolveEntitlements, hasModule } = require('./entitlements');
+const { applySelfServiceEnforcement, closureReadAllowed } = require('../commercial/enforceOnRequest');
 
 function requireModule(moduleKey) {
   return async function moduleGate(req, res, next) {
@@ -30,12 +29,18 @@ function requireModule(moduleKey) {
     try {
       if (!entitlements) {
         entitlements = await resolveEntitlements(pool, req.user);
+        entitlements = await applySelfServiceEnforcement(pool, entitlements);
         req.entitlements = entitlements;
       }
     } catch (err) {
       console.error('[requireModule] erro:', err.message);
       if (!isSaasEnforced()) return next();
       return res.status(500).json({ success: false, error: 'Falha ao validar módulo.' });
+    }
+
+    const blockedStatus = req.tenant && req.tenant.organizationStatus;
+    if ((blockedStatus === 'suspended' || blockedStatus === 'canceled') && !closureReadAllowed(req)) {
+      return res.status(403).json({ success: false, error: 'organization_suspended' });
     }
 
     if (hasModule(entitlements, moduleKey)) return next();

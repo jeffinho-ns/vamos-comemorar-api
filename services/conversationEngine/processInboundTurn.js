@@ -97,13 +97,11 @@ function extractContactName(payload) {
 }
 
 function emitInbox(app, payload) {
-  const io = app?.get?.('socketio');
-  if (io) {
-    io.to('whatsapp_inbox').emit('whatsapp_inbox_update', {
-      type: payload?.type || 'refresh',
-      wa_id: payload?.wa_id || null,
-    });
-  }
+  const { emitInboxUpdate } = require('../../security/inboxRealtime');
+  emitInboxUpdate(app?.get?.('socketio'), {
+    type: payload?.type || 'refresh',
+    establishmentId: payload?.conversation?.establishment_id || payload?.establishmentId,
+  });
 }
 
 async function activateHumanTakeover(pool, waId) {

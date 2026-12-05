@@ -1249,12 +1249,7 @@ async function provisionEstablishmentInOrganization(pool, organizationId, input,
   const slug = normalizeEstablishmentSlug(slugRaw || name);
   const profile = String(input?.profile || 'generic').trim() || 'generic';
   const cardapioOnly = input?.cardapioOnly === true || input?.cardapio_only === true;
-  let enabledModules = null;
-  if (Array.isArray(input?.enabledModules) && input.enabledModules.length) {
-    enabledModules = input.enabledModules.map(String);
-  } else if (cardapioOnly) {
-    enabledModules = ['cardapio'];
-  }
+  const { resolveEnabledModules } = require('../commercial/provisioningPolicy');
 
   if (!name) throw new Error('Nome do estabelecimento é obrigatório.');
   if (!slug) throw new Error('Slug do estabelecimento é obrigatório.');
@@ -1270,6 +1265,27 @@ async function provisionEstablishmentInOrganization(pool, organizationId, input,
     if (!orgRes.rows.length) throw new Error('Organização não encontrada.');
     const org = orgRes.rows[0];
 
+    let commercialMode = input?.commercialMode || input?.commercial_mode || null;
+    if (!commercialMode) {
+      try {
+        const modeRes = await client.query(
+          `SELECT commercial_mode FROM meu_backup_db.organizations WHERE id = $1`,
+          [org.id],
+        );
+        commercialMode = modeRes.rows[0]?.commercial_mode || 'managed';
+      } catch (err) {
+        if (!(err && err.code === '42703')) throw err;
+        commercialMode = 'managed';
+      }
+    }
+    const moduleDecision = resolveEnabledModules({
+      commercialMode,
+      enabledModules: input?.enabledModules,
+      cardapioOnly,
+    });
+    if (!moduleDecision.ok) throw new Error(moduleDecision.reason);
+    const enabledModules = moduleDecision.keys;
+
     await client.query(`SELECT set_config('app.current_org', $1, true)`, [String(org.id)]);
     await assertEstablishmentSlugAvailable(client, slug);
 
@@ -1277,6 +1293,7 @@ async function provisionEstablishmentInOrganization(pool, organizationId, input,
       org,
       slug,
       establishmentName: name,
+      skipOperationalSeeds: moduleDecision.skipStarterTables,
     });
 
     await seedEstablishmentModules(client, operational.establishmentId, enabledModules);

@@ -10,6 +10,7 @@ const { endImpersonation } = require("../billing/impersonateService");
 const { queryWithRlsContext } = require("../tenancy/scopedQuery");
 const { resolveOrganizationIdForUser } = require("../tenancy/resolveOrganizationId");
 const { isUserOrganizationSuspended } = require("../tenancy/organizationSuspension");
+const { getJwtSecret } = require("../security/jwtSecret");
 
 const router = express.Router();
 const baseUrl =
@@ -102,7 +103,7 @@ function getBearerPayload(req) {
   const token = authHeader.split(" ")[1];
   if (!token) return null;
   try {
-    return jwt.verify(token, process.env.JWT_SECRET || "chave_secreta");
+    return jwt.verify(token, getJwtSecret());
   } catch {
     return null;
   }
@@ -346,7 +347,7 @@ module.exports = (pool, upload) => {
       });
       const token = jwt.sign(
         tokenPayload,
-        process.env.JWT_SECRET || "chave_secreta",
+        getJwtSecret(),
         { expiresIn: "7d" },
       );
       res.status(201).json({
@@ -691,7 +692,7 @@ module.exports = (pool, upload) => {
       );
       const token = jwt.sign(
         tokenPayload,
-        process.env.JWT_SECRET || "chave_secreta",
+        getJwtSecret(),
         { expiresIn: "7d" },
       );
 

@@ -3,6 +3,7 @@ const router = express.Router();
 const optionalAuth = require('../middleware/optionalAuth');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
+const { promoterActionAllowed } = require('../commercial/promoterActionPolicy');
 
 module.exports = (pool) => {
   router.use(optionalAuth);
@@ -14,6 +15,19 @@ module.exports = (pool) => {
   // Lista todos os promoters de um evento
   // ========================================
   router.get('/:evento_id', async (req, res) => {
+    if (!req.user) {
+      return res.status(401).json({ success: false, error: 'authentication_required' });
+    }
+    if (req.entitlements && req.entitlements.allowAll !== true) {
+      const permissions = req.entitlements.permissions || [];
+      const legacyRead =
+        req.entitlements.legacyScoped === true ||
+        permissions.includes('eventos:read') ||
+        permissions.includes('reservas:read');
+      if (!promoterActionAllowed(req.entitlements, 'read') && !legacyRead) {
+        return res.status(403).json({ success: false, error: 'forbidden' });
+      }
+    }
     try {
       const { evento_id } = req.params;
       const { data_evento } = req.query;

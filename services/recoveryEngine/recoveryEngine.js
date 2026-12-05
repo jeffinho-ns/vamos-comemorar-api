@@ -157,10 +157,11 @@ async function processRecoveryBatch(pool, app) {
         recoveryAttempts: (Number(row.recovery_attempts) || 0) + 1,
       });
 
-      const io = app?.get?.('socketio');
-      if (io) {
-        io.to('whatsapp_inbox').emit('whatsapp_inbox_update', { type: 'recovery_followup' });
-      }
+      const { emitInboxUpdate } = require('../security/inboxRealtime');
+      emitInboxUpdate(app?.get?.('socketio'), {
+        type: 'recovery_followup',
+        establishmentId: Number(row.collected_fields?.establishment_id) || null,
+      });
       sent += 1;
     } catch (error) {
       console.warn('[recoveryEngine] falha ao enviar recuperação:', {

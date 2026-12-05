@@ -102,13 +102,9 @@ async function alreadyStored(pool, conversationId, reply) {
   return recent.rowCount > 0;
 }
 
-function emitInbox(app, waId) {
-  const io = app?.get?.('socketio');
-  if (!io) return;
-  io.to('whatsapp_inbox').emit('whatsapp_inbox_update', {
-    type: 'outbound',
-    wa_id: waId,
-  });
+function emitInbox(app, establishmentId) {
+  const { emitInboxUpdate } = require('../../security/inboxRealtime');
+  emitInboxUpdate(app?.get?.('socketio'), { type: 'outbound', establishmentId });
 }
 
 async function persistPhoneReply(pool, app, payload) {
@@ -136,7 +132,7 @@ async function persistPhoneReply(pool, app, payload) {
     reply.waId,
     Number.isFinite(establishmentId) ? establishmentId : null
   );
-  emitInbox(app, reply.waId);
+  emitInbox(app, establishmentId);
   return { stored: true, message: saved, conversation: updated };
 }
 

@@ -7,6 +7,7 @@ const pool = require("../config/database");
 const passport = require("passport");
 const { buildTokenPayload } = require("../tenancy/jwtClaims");
 const { isUserOrganizationSuspended } = require("../tenancy/organizationSuspension");
+const { getJwtSecret } = require("../security/jwtSecret");
 
 require("../middleware/passport");
 
@@ -20,7 +21,7 @@ const generateToken = async (user) => {
   if (user.nome || user.name) {
     payload.nome = user.nome || user.name;
   }
-  return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: "7d" });
 };
 
 // Rota para iniciar login com Google

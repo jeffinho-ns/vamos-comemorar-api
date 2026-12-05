@@ -1,0 +1,15 @@
+# Postgres exclusivo da Fase 1.5. Não sobe sozinho e não usa dado de produção.
+# Credenciais fictícias. Porta presa em 127.0.0.1.
+services:
+  saas-test-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: saas_test
+      POSTGRES_PASSWORD: saas_test_local_only
+      POSTGRES_DB: agilizai_saas_test
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - saas_test_pg_data:/var/lib/postgresql/data
+volumes:
+  saas_test_pg_data:

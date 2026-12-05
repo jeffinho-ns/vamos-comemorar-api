@@ -182,8 +182,11 @@ async function processConversationFollowUpBatch(pool, app) {
         rawPayload: { source: 'conversation_followup', category: category.key, minutes: due },
       });
       sent += 1;
-      const io = app?.get?.('socketio');
-      if (io) io.to('whatsapp_inbox').emit('whatsapp_inbox_update', { type: 'conversation_followup' });
+      const { emitInboxUpdate } = require('../security/inboxRealtime');
+      emitInboxUpdate(app?.get?.('socketio'), {
+        type: 'conversation_followup',
+        establishmentId: conversation?.establishment_id,
+      });
       } catch (error) {
         console.warn(
           `[conversationFollowUp] falha conversation_id=${conversation.id}:`,
