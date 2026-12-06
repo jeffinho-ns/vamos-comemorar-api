@@ -33,6 +33,12 @@ function auth(req, res, next) {
             });
         }
 
+        if (user && user.token_use === 'commercial_portal') {
+            return res.status(403).json({
+                message: 'Token inválido ou expirado',
+                error: 'INVALID_TOKEN',
+            });
+        }
         req.user = user;
         next();
     });

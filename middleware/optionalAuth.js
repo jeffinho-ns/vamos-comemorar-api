@@ -24,7 +24,7 @@ function optionalAuth(req, res, next) {
   }
 
   jwt.verify(token, secret, (err, user) => {
-    if (!err && user) req.user = user;
+    if (!err && user && user.token_use !== 'commercial_portal') req.user = user;
     next();
   });
 }

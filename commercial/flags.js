@@ -16,6 +16,19 @@ const FLAG_NAMES = Object.freeze([
   'SAAS_SELF_SERVICE_CHECKOUT_ENABLED',
   'SAAS_SELF_SERVICE_PROVISIONING_ENABLED',
   'SAAS_SELF_SERVICE_ONBOARDING_ENABLED',
+  'SAAS_COMMERCIAL_PORTAL_ENABLED',
+  'SAAS_COMMERCIAL_DEMO_ENABLED',
+  'SAAS_COMMERCIAL_OUTBOX_ENABLED',
+  'SAAS_COMMERCIAL_BILLING_ENABLED',
+  'SAAS_COMMERCIAL_CHECKOUT_ENABLED',
+  'SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED',
+  'SAAS_COMMERCIAL_MP_SANDBOX_ENABLED',
+  'MERCADO_PAGO_SAAS_ENABLED',
+  'MERCADO_PAGO_SAAS_SANDBOX_ENABLED',
+  'MERCADO_PAGO_SAAS_PRODUCTION_ENABLED',
+  'SAAS_COMMERCIAL_WEBHOOKS_ENABLED',
+  'SAAS_COMMERCIAL_FINANCE_PORTAL_ENABLED',
+  'SAAS_COMMERCIAL_SUBSCRIPTION_CHANGES_ENABLED',
 ]);
 
 function isFlagOn(name) {
@@ -48,6 +61,58 @@ function isCommercialEntitlementsEnforced() {
   return isFlagOn('SAAS_COMMERCIAL_ENTITLEMENTS_ENABLED');
 }
 
+function isCommercialPortalEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_PORTAL_ENABLED');
+}
+
+function isCommercialDemoEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_DEMO_ENABLED');
+}
+
+function isCommercialOutboxEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_OUTBOX_ENABLED');
+}
+
+function isCommercialBillingEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_BILLING_ENABLED');
+}
+
+function isCommercialCheckoutEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_CHECKOUT_ENABLED');
+}
+
+function isCommercialMockGatewayEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED');
+}
+
+function isMercadoPagoSandboxEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_MP_SANDBOX_ENABLED');
+}
+
+function isMercadoPagoSaasEnabled() {
+  return isFlagOn('MERCADO_PAGO_SAAS_ENABLED');
+}
+
+function isMercadoPagoSandboxAuthorized() {
+  return isFlagOn('MERCADO_PAGO_SAAS_SANDBOX_ENABLED');
+}
+
+function isMercadoPagoProductionEnabled() {
+  return isFlagOn('MERCADO_PAGO_SAAS_PRODUCTION_ENABLED');
+}
+
+function isCommercialWebhooksEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_WEBHOOKS_ENABLED');
+}
+
+function isFinancePortalEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_FINANCE_PORTAL_ENABLED');
+}
+
+function isSubscriptionChangesEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_SUBSCRIPTION_CHANGES_ENABLED');
+}
+
 function selfServiceProductFlags() {
   return {
     signup: isFlagOn('SAAS_SELF_SERVICE_SIGNUP_ENABLED'),
@@ -66,5 +131,18 @@ module.exports = {
   isCommercialShadowEnabled,
   commercialAnnotationActive,
   isCommercialEntitlementsEnforced,
+  isCommercialPortalEnabled,
+  isCommercialDemoEnabled,
+  isCommercialOutboxEnabled,
+  isCommercialBillingEnabled,
+  isCommercialCheckoutEnabled,
+  isCommercialMockGatewayEnabled,
+  isMercadoPagoSandboxEnabled,
+  isMercadoPagoSaasEnabled,
+  isMercadoPagoSandboxAuthorized,
+  isMercadoPagoProductionEnabled,
+  isCommercialWebhooksEnabled,
+  isFinancePortalEnabled,
+  isSubscriptionChangesEnabled,
   selfServiceProductFlags,
 };

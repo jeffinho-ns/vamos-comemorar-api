@@ -1,0 +1,259 @@
+'use strict';
+
+const crypto = require('crypto');
+const express = require('express');
+const { isCommercialPortalEnabled, isCommercialDemoEnabled, isCommercialOutboxEnabled } = require('../commercial/flags');
+const { assertCommercialTestPool } = require('../commercial/portalGuard');
+const { loadCatalog } = require('../commercial/catalogQuery');
+const journey = require('../commercial/commercialJourney');
+const { mountBilling } = require('./commercialBilling');
+const {
+  isCommercialMockGatewayEnabled,
+  isMercadoPagoSandboxEnabled,
+  isFinancePortalEnabled,
+} = require('../commercial/flags');
+
+const hits = new Map();
+
+function limit(max) {
+  return function rateLimit(req, res, next) {
+    const now = Date.now();
+    const key = `${req.ip}:${req.path}`;
+    const recent = (hits.get(key) || []).filter((stamp) => now - stamp < 60000);
+    if (recent.length >= max) return res.status(429).json({ error: 'muitas_tentativas' });
+    recent.push(now);
+    hits.set(key, recent);
+    return next();
+  };
+}
+
+const limitSignup = limit(10);
+const limitLogin = limit(5);
+const limitForgot = limit(5);
+const limitReset = limit(8);
+const limitVerify = limit(8);
+
+function isLoopback(req) {
+  const address = (req.socket && req.socket.remoteAddress) || '';
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+function requireAccount(pool) {
+  return async function accountGate(req, res, next) {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const session = journey.readSession(token);
+    if (!session) return res.status(401).json({ error: 'sessao_invalida' });
+    try {
+      const found = await pool.query(
+        `SELECT session_version FROM meu_backup_db.commercial_accounts WHERE id = $1`,
+        [session.accountId],
+      );
+      if (!found.rows[0] || Number(found.rows[0].session_version) !== Number(session.sv)) {
+        return res.status(401).json({ error: 'sessao_invalida' });
+      }
+      req.commercialAccountId = session.accountId;
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+function draftCredentials(req) {
+  return {
+    publicId: req.headers['x-draft-id'] || (req.body && req.body.draftId),
+    secret: req.headers['x-draft-secret'] || (req.body && req.body.draftSecret),
+  };
+}
+
+module.exports = function commercialPortal(pool) {
+  const router = express.Router();
+  const account = requireAccount(pool);
+
+  router.use((req, res, next) => {
+    res.setHeader('x-correlation-id', req.headers['x-correlation-id'] || crypto.randomBytes(8).toString('hex'));
+    if (!isCommercialPortalEnabled()) return res.status(404).json({ error: 'not_found' });
+    return next();
+  });
+
+  router.use(async (_req, res, next) => {
+    try {
+      await assertCommercialTestPool(pool);
+      return next();
+    } catch (error) {
+      console.error('[commercial] banco recusado');
+      return res.status(503).json({ error: 'commercial_unavailable' });
+    }
+  });
+
+  function fail(res, error) {
+    const status = error.status || 500;
+    if (status >= 500) console.error('[commercial]', error.message);
+    return res.status(status).json({ error: status >= 500 ? 'erro_interno' : error.message });
+  }
+
+  async function replay(req, res, scope, status, body) {
+    const key = req.headers['idempotency-key'];
+    if (!key) return false;
+    const found = await pool.query(
+      `SELECT response_status, response_body
+         FROM meu_backup_db.commercial_idempotency_keys
+        WHERE scope = $1 AND idempotency_key = $2`,
+      [scope, String(key).slice(0, 80)],
+    );
+    if (!found.rows[0]) return false;
+    res.status(found.rows[0].response_status).json(found.rows[0].response_body);
+    return true;
+  }
+
+  async function remember(req, scope, status, body) {
+    const key = req.headers['idempotency-key'];
+    if (!key) return;
+    await pool.query(
+      `INSERT INTO meu_backup_db.commercial_idempotency_keys (scope, idempotency_key, response_status, response_body)
+       VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT DO NOTHING`,
+      [scope, String(key).slice(0, 80), status, JSON.stringify(body)],
+    );
+  }
+
+  router.get('/config', async (_req, res) => {
+    res.json({
+      portal: true,
+      demo: isCommercialDemoEnabled(),
+      checkout: false,
+      mockGateway: isCommercialMockGatewayEnabled(),
+      mercadoPago: isMercadoPagoSandboxEnabled(),
+      financePortal: isFinancePortalEnabled(),
+      provisioning: false,
+    });
+  });
+
+  router.get('/catalog', async (_req, res, next) => {
+    try {
+      res.json({ items: await loadCatalog(pool, 'contract') });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/demo/catalog', async (_req, res, next) => {
+    try {
+      if (!isCommercialDemoEnabled()) return res.status(404).json({ error: 'not_found' });
+      return res.json({ demonstration: true, items: await loadCatalog(pool, 'demonstration') });
+    } catch (error) { return next(error); }
+  });
+
+  router.get('/cep/:postalCode', (req, res) => {
+    try {
+      const found = journey.lookupCep(req.params.postalCode);
+      res.json({ found: Boolean(found), address: found, source: 'mock' });
+    } catch (error) { fail(res, error); }
+  });
+
+  router.post('/drafts', async (_req, res, next) => {
+    try { res.status(201).json(await journey.createDraft(pool)); }
+    catch (error) { next(error); }
+  });
+
+  router.get('/drafts/:publicId', async (req, res, next) => {
+    try {
+      const draft = await journey.loadDraft(pool, req.params.publicId, draftCredentials(req).secret);
+      res.json({ publicId: draft.public_id, status: draft.status, selection: draft.selection, expiresAt: draft.expires_at });
+    } catch (error) { next(error); }
+  });
+
+  router.put('/drafts/:publicId/selection', async (req, res, next) => {
+    try {
+      const creds = draftCredentials(req);
+      const draft = await journey.loadDraft(pool, req.params.publicId, creds.secret);
+      const keys = Array.isArray(req.body.keys) ? req.body.keys.map(String) : [];
+      await journey.saveSelection(pool, draft, keys);
+      res.json({ status: draft.status, selection: keys });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/drafts/:publicId/preview', async (req, res, next) => {
+    try {
+      if (!isCommercialDemoEnabled()) return res.status(404).json({ error: 'not_found' });
+      const draft = await journey.loadDraft(pool, req.params.publicId, draftCredentials(req).secret);
+      const priced = await journey.priceSelection(pool, draft.selection, 'demonstration');
+      return res.json({ ...priced, ignoredClientTotal: req.body && req.body.totalCents, activatesModules: false });
+    } catch (error) { return next(error); }
+  });
+
+  router.post('/drafts/:publicId/review', account, async (req, res, next) => {
+    try {
+      if (await replay(req, res, 'review')) return undefined;
+      const draft = await journey.loadDraft(pool, req.params.publicId, draftCredentials(req).secret);
+      const mode = isCommercialDemoEnabled() ? 'demonstration' : 'contract';
+      const result = await journey.reviewDraft(pool, draft, mode, req.commercialAccountId);
+      const body = { ...result, ignoredClientTotal: req.body && req.body.totalCents };
+      await remember(req, 'review', 200, body);
+      return res.json(body);
+    } catch (error) { return next(error); }
+  });
+
+  router.post('/signup', limitSignup, async (req, res, next) => {
+    try {
+      if (await replay(req, res, 'signup')) return undefined;
+      const body = await journey.signup(pool, {
+        ...req.body,
+        draft: draftCredentials(req),
+      });
+      await remember(req, 'signup', 200, body);
+      return res.json(body);
+    } catch (error) { return next(error); }
+  });
+
+  router.post('/email/verify', limitVerify, async (req, res, next) => {
+    try { res.json(await journey.verifyEmail(pool, req.body.token)); }
+    catch (error) { next(error); }
+  });
+
+  router.post('/login', limitLogin, async (req, res, next) => {
+    try { res.json(await journey.login(pool, req.body.email, req.body.password)); }
+    catch (error) { next(error); }
+  });
+
+  router.post('/password/forgot', limitForgot, async (req, res, next) => {
+    try { res.json(await journey.requestReset(pool, req.body.email)); }
+    catch (error) { next(error); }
+  });
+
+  router.post('/password/reset', limitReset, async (req, res, next) => {
+    try { res.json(await journey.resetPassword(pool, req.body.token, req.body.password)); }
+    catch (error) { next(error); }
+  });
+
+  router.get('/dev/outbox', (req, res) => {
+    if (!isCommercialDemoEnabled() || !isCommercialOutboxEnabled() || !isLoopback(req)) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    if (req.query.demo != null) return res.status(404).json({ error: 'not_found' });
+    return res.json({ messages: journey.readOutbox(req.query.email).map((item) => ({
+      to: item.to, purpose: item.purpose, token: item.token, at: item.at,
+    })) });
+  });
+
+  router.get('/me', account, async (req, res, next) => {
+    try { res.json(await journey.portalSnapshot(pool, req.commercialAccountId)); }
+    catch (error) { next(error); }
+  });
+
+  router.put('/me/password', account, async (req, res, next) => {
+    try {
+      res.json(await journey.changePassword(
+        pool, req.commercialAccountId, req.body.currentPassword, req.body.nextPassword,
+      ));
+    } catch (error) { next(error); }
+  });
+
+  router.put('/business', account, async (req, res, next) => {
+    try { res.json(await journey.saveBusiness(pool, req.commercialAccountId, req.body)); }
+    catch (error) { next(error); }
+  });
+
+  mountBilling(router, { pool, account });
+
+  router.use((error, _req, res, _next) => fail(res, error));
+  return router;
+};

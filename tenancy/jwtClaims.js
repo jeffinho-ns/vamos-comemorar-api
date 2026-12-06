@@ -43,7 +43,7 @@ async function buildTokenPayload(pool, user, extra = {}) {
 
   const scope = await loadUserScope(pool, scopeUser);
   const organization_ids = scope.organizationIds || [];
-  const organization_id = organization_ids.length > 0 ? organization_ids[0] : null;
+  const organization_id = organization_ids.length === 1 ? organization_ids[0] : null;
 
   return {
     id: user.id,
@@ -80,7 +80,7 @@ async function hydrateUserFromToken(pool, tokenUser) {
   const scope = await loadUserScope(pool, scopeUser);
   return {
     ...scopeUser,
-    organization_id: scope.organizationIds[0] ?? null,
+    organization_id: scope.organizationIds.length === 1 ? scope.organizationIds[0] : null,
     organization_ids: scope.organizationIds,
   };
 }

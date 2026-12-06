@@ -6,8 +6,8 @@ const router = express.Router();
 const pool = require("../config/database");
 const passport = require("passport");
 const { buildTokenPayload } = require("../tenancy/jwtClaims");
-const { isUserOrganizationSuspended } = require("../tenancy/organizationSuspension");
 const { getJwtSecret } = require("../security/jwtSecret");
+const { verifyGoogleIdToken, createSocialRouter } = require("../security/socialLogin");
 
 require("../middleware/passport");
 
@@ -45,43 +45,8 @@ router.get(
 );
 
 
-// Rota para login social via POST (opcional)
-router.post("/login", async (req, res) => {
-  try {
-    const { nome, email, provider } = req.body;
-
-    if (!email || !provider) {
-      return res.status(400).json({ message: "Credenciais inválidas!" });
-    }
-
-    const result = await pool.query("SELECT * FROM users WHERE email = $1", [email]);
-
-    let user;
-    if (result.rows.length > 0) {
-      user = result.rows[0];
-    } else {
-      const insertResult = await pool.query(
-        "INSERT INTO users (nome, email, role, provider, createdAt) VALUES ($1, $2, $3, $4, NOW()) RETURNING id",
-        [nome, email, "Cliente", provider]
-      );
-
-      user = { id: insertResult.rows[0].id, nome, email, role: "Cliente", provider };
-    }
-
-    if (!user.is_super_admin && (await isUserOrganizationSuspended(pool, user.id))) {
-      return res.status(403).json({
-        message:
-          "Acesso suspenso. Entre em contato com o suporte para regularizar sua assinatura.",
-      });
-    }
-
-    const token = await generateToken(user);
-
-    res.json({ token, user });
-  } catch (error) {
-    console.error("Erro ao autenticar:", error);
-    res.status(500).json({ message: "Erro no servidor" });
-  }
-});
+// O aplicativo envia o idToken em POST /auth/google.
+// O e-mail do corpo não abre sessão.
+router.use(createSocialRouter({ pool, verifyIdToken: verifyGoogleIdToken }));
 
 module.exports = router;

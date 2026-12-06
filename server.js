@@ -319,6 +319,7 @@ const privacyLgpdRoutes = require('./routes/privacyLgpd');
 // Usando as Rotas
 app.use('/auth', authRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/commercial', require('./routes/commercialPortal')(pool));
 app.use('/api/places', placeRoutes);
 app.use('/api/events', eventsRoutes);
 app.use('/api/reservas', reservasRouter);

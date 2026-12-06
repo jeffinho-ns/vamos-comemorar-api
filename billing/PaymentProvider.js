@@ -2,7 +2,8 @@
 
 /**
  * Interface de provedor de pagamento (gateway-ready).
- * Implementações: ManualPaymentProvider (Fase 5), Stripe/Asaas depois.
+ * Implementações: ManualPaymentProvider para o billing gerenciado.
+ * Assinatura self-service usa os adaptadores em commercial/, sem chamada daqui ao Mercado Pago.
  */
 class PaymentProvider {
   /** @returns {string} */
