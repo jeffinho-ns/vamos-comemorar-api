@@ -288,6 +288,31 @@ async function saveBusiness(pool, accountId, body) {
   return { ok: true, cepMock: Boolean(address), officialIdentityCheck: false };
 }
 
+async function hasOperationalAccess(pool, accountId) {
+  const found = await pool.query(
+    `SELECT l.user_id, a.email
+       FROM meu_backup_db.commercial_identity_links l
+       JOIN meu_backup_db.commercial_accounts a ON a.id = l.account_id
+       JOIN meu_backup_db.commercial_provisioning_runs r
+         ON r.account_id = l.account_id
+        AND r.organization_id = l.organization_id
+        AND r.status = 'completed'
+       JOIN meu_backup_db.commercial_grants g
+         ON g.organization_id = l.organization_id AND g.is_enabled = TRUE
+      WHERE l.account_id = $1 AND l.link_kind = 'owner_explicit'
+      LIMIT 1`,
+    [accountId],
+  );
+  const row = found.rows[0];
+  if (!row) return false;
+  if (row.user_id) return true;
+  const occupied = await pool.query(
+    `SELECT id FROM public.users WHERE lower(email) = lower($1) LIMIT 1`,
+    [row.email],
+  );
+  return !occupied.rows[0];
+}
+
 async function portalSnapshot(pool, accountId) {
   const account = await pool.query(
     `SELECT id, full_name, email, phone, email_verified_at IS NOT NULL AS email_verified
@@ -334,7 +359,7 @@ async function portalSnapshot(pool, accountId) {
         subscription: finance.subscription,
         items: finance.items,
         note: 'Fatura comercial. Não é documento fiscal.',
-        simulated: true,
+        simulated: (checkout.rows[0]?.provider || 'mock') !== 'mercadopago',
       };
     }
   }
@@ -346,7 +371,7 @@ async function portalSnapshot(pool, accountId) {
     quote: quote.rows[0] || null,
     billing,
     onboarding: await readOnboarding(pool, accountId),
-    operationalAccess: false,
+    operationalAccess: await hasOperationalAccess(pool, accountId),
   };
 }
 

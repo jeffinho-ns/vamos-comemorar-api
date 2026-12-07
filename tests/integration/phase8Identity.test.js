@@ -9,6 +9,7 @@ const TEST_URL = process.env.SAAS_TEST_DATABASE_URL;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'Phase2-Local-Portal-Secret-32chars!';
 
 const { issueOperationalSession } = require('../../commercial/operationalIdentity');
+const { portalSnapshot } = require('../../commercial/commercialJourney');
 
 async function seed(pool, email) {
   const account = await pool.query(
@@ -84,6 +85,7 @@ test('a identidade operacional nasce só quando o e-mail ainda não tem usuário
        VALUES ($1, 'Ja existe', 'outra', 'cliente', FALSE)`,
       [email],
     );
+    assert.equal((await portalSnapshot(pool, seeded.accountId)).operationalAccess, false);
     await assert.rejects(() => issueOperationalSession(pool, seeded.accountId), { message: 'email_ja_operacional' });
     const untouched = await pool.query(
       `SELECT user_id FROM meu_backup_db.commercial_identity_links WHERE account_id = $1`,
@@ -103,6 +105,8 @@ test('a identidade operacional nasce só quando o e-mail ainda não tem usuário
       [created.userId, seeded.organizationId],
     );
     assert.equal(memberships.rows[0].total, 1);
+    const portal = await portalSnapshot(pool, seeded.accountId);
+    assert.equal(portal.operationalAccess, true);
   } finally {
     await pool.end();
   }
