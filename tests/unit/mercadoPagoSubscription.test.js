@@ -8,6 +8,7 @@ const {
   verifyWebhookSignature,
   assertSandboxReady,
   MercadoPagoSubscriptionProvider,
+  sandboxPayerEmail,
 } = require('../../commercial/mercadoPagoSubscriptionProvider');
 const { assertTransition } = require('../../commercial/journeyState');
 const ManualPaymentProvider = require('../../billing/ManualPaymentProvider');
@@ -25,6 +26,8 @@ test('preapproval usa a cotação e não cria plano por combinação', () => {
   assert.equal(body.external_reference, 'saas:abc');
   assert.equal(body.preapproval_plan_id, undefined);
   assert.equal(body.card_token_id, undefined);
+  assert.equal(body.end_date, undefined);
+  assert.equal(body.notification_url, undefined);
   assert.equal(body.status, 'pending');
 });
 
@@ -162,6 +165,108 @@ test('cobrança manual continua aguardando registro do operador', async () => {
   assert.equal(charge.status, 'awaiting_manual');
   assert.equal(charge.externalId, null);
   assert.equal(charge.invoiceId, 7);
+});
+
+test('busca por referência não escolhe o primeiro resultado', async () => {
+  await withSandboxFixture(async () => {
+    const transport = async (url, options) => {
+      assert.ok(options.signal);
+      if (String(url).includes('/preapproval/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            results: [
+              { id: 'outro', external_reference: 'saas:outro' },
+              { id: 'certo', external_reference: 'saas:abc' },
+            ],
+          }),
+        };
+      }
+      throw new Error('transporte inesperado');
+    };
+    const provider = new MercadoPagoSubscriptionProvider(transport);
+    assert.equal(await provider.searchByExternalReference('saas:abc'), 'certo');
+    const ambiguous = async () => ({
+      ok: true,
+      json: async () => ({
+        results: [
+          { id: 'a', external_reference: 'saas:abc' },
+          { id: 'b', external_reference: 'saas:abc' },
+        ],
+      }),
+    });
+    await assert.rejects(
+      () => new MercadoPagoSubscriptionProvider(ambiguous).searchByExternalReference('saas:abc'),
+      /referencia_ambigua/,
+    );
+  });
+});
+
+test('a volta do checkout só aceita o pagamento aprovado com a mesma referência', async () => {
+  await withSandboxFixture(async () => {
+    const transport = async (url) => {
+      if (String(url).includes('/v1/payments/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            results: [
+              { id: 'outro', status: 'approved', external_reference: 'saas:outro' },
+              { id: 'pendente', status: 'pending', external_reference: 'saas:abc' },
+              { id: 'pago', status: 'approved', external_reference: 'saas:abc' },
+            ],
+          }),
+        };
+      }
+      throw new Error('transporte inesperado');
+    };
+    const provider = new MercadoPagoSubscriptionProvider(transport);
+    assert.equal((await provider.findApprovedPayment('saas:abc')).id, 'pago');
+    assert.equal(await provider.findApprovedPayment('saas:ausente'), null);
+  });
+});
+
+test('pagamento sem moeda ou sem referência não é associado por valor', async () => {
+  await withSandboxFixture(async () => {
+    const transport = async (url) => {
+      if (String(url).includes('/v1/payments/sem-moeda')) {
+        return { ok: true, json: async () => ({ id: 'sem-moeda', status: 'approved', transaction_amount: 600, external_reference: 'saas:abc' }) };
+      }
+      if (String(url).includes('/v1/payments/sem-ref')) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: 'sem-ref',
+            status: 'approved',
+            transaction_amount: 600,
+            currency_id: 'BRL',
+            metadata: { preapproval_id: 'pre-abc' },
+          }),
+        };
+      }
+      if (String(url).includes('/preapproval/pre-abc')) {
+        return { ok: true, json: async () => ({ id: 'pre-abc', external_reference: 'saas:abc' }) };
+      }
+      throw new Error('transporte inesperado');
+    };
+    const provider = new MercadoPagoSubscriptionProvider(transport);
+    const missingCurrency = await provider.consultNotification({ topic: 'payment', dataId: 'sem-moeda' });
+    assert.equal(missingCurrency.currency, null);
+    const linked = await provider.consultNotification({ topic: 'payment', dataId: 'sem-ref' });
+    assert.equal(linked.externalReference, 'saas:abc');
+    assert.equal(linked.providerSubscriptionId, 'pre-abc');
+  });
+});
+
+test('sandbox usa o comprador de teste sem gravar o e-mail no código', () => {
+  const previous = process.env.MERCADO_PAGO_SAAS_BUYER_TEST_USER;
+  process.env.MERCADO_PAGO_SAAS_BUYER_TEST_USER = 'TESTUSER123';
+  try {
+    assert.equal(sandboxPayerEmail('cliente@example.test'), 'test_user_123@testuser.com');
+    assert.equal(sandboxPayerEmail('alguem@testuser.com'), 'alguem@testuser.com');
+  } finally {
+    if (previous === undefined) delete process.env.MERCADO_PAGO_SAAS_BUYER_TEST_USER;
+    else process.env.MERCADO_PAGO_SAAS_BUYER_TEST_USER = previous;
+  }
 });
 
 test('somente pagamento confirmado alcança aguardando provisionamento', () => {

@@ -113,6 +113,10 @@ function isSubscriptionChangesEnabled() {
   return isFlagOn('SAAS_COMMERCIAL_SUBSCRIPTION_CHANGES_ENABLED');
 }
 
+function isSelfServiceOnboardingEnabled() {
+  return isFlagOn('SAAS_SELF_SERVICE_ONBOARDING_ENABLED');
+}
+
 function selfServiceProductFlags() {
   return {
     signup: isFlagOn('SAAS_SELF_SERVICE_SIGNUP_ENABLED'),
@@ -144,5 +148,6 @@ module.exports = {
   isCommercialWebhooksEnabled,
   isFinancePortalEnabled,
   isSubscriptionChangesEnabled,
+  isSelfServiceOnboardingEnabled,
   selfServiceProductFlags,
 };

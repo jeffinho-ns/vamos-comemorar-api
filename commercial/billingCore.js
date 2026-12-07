@@ -43,7 +43,7 @@ async function repairProviderLink(pool, checkout, providerName) {
     try {
       remoteId = await new MercadoPagoSubscriptionProvider().searchByExternalReference(checkout.external_reference);
     } catch (error) {
-      if (['sandbox_nao_autorizado', 'producao_proibida', 'credencial_saas_invalida', 'credencial_de_outro_produto'].includes(error.message)) {
+      if (['sandbox_nao_autorizado', 'producao_proibida', 'credencial_saas_invalida', 'credencial_de_outro_produto', 'referencia_ambigua'].includes(error.message)) {
         return false;
       }
       throw error;
@@ -77,22 +77,30 @@ async function openCheckout(pool, input) {
     const current = locked.rows[0];
     if (!current || current.status !== 'awaiting_checkout') refuse(409, 'checkout_indisponivel');
     const existing = await client.query(
-      `SELECT public_id, status, amount_cents, provider, external_reference
+      `SELECT public_id, status, amount_cents, provider, external_reference, draft_id, init_point
          FROM meu_backup_db.commercial_checkouts WHERE draft_id = $1 ORDER BY id DESC LIMIT 1`,
       [draft.id],
     );
     if (existing.rows[0]) {
+      if (existing.rows[0].provider !== providerName) refuse(409, 'provedor_divergente');
+      const quote = await latestQuote(client, draft.id);
+      if (!quote || Number(quote.total_cents) !== Number(existing.rows[0].amount_cents)) refuse(409, 'cotacao_desatualizada');
       await client.query('COMMIT');
       checkoutRow = existing.rows[0];
     } else {
       if (idempotencyKey) {
         const same = await client.query(
-          `SELECT public_id, status, amount_cents, provider, external_reference
+          `SELECT public_id, status, amount_cents, provider, external_reference, draft_id, init_point
              FROM meu_backup_db.commercial_checkouts
             WHERE account_id = $1 AND idempotency_key = $2`,
           [accountId, String(idempotencyKey).slice(0, 80)],
         );
         if (same.rows[0]) {
+          if (Number(same.rows[0].draft_id) !== Number(draft.id) || same.rows[0].provider !== providerName) {
+            refuse(409, 'idempotencia_divergente');
+          }
+          const quote = await latestQuote(client, draft.id);
+          if (!quote || Number(quote.total_cents) !== Number(same.rows[0].amount_cents)) refuse(409, 'idempotencia_divergente');
           await client.query('COMMIT');
           checkoutRow = same.rows[0];
         }
@@ -147,13 +155,14 @@ async function openCheckout(pool, input) {
     try { await client.query('ROLLBACK'); } catch (_) { /* já encerrada */ }
     if (error.code === '23505') {
       const winner = await pool.query(
-        `SELECT public_id, status, amount_cents, provider, external_reference
+        `SELECT public_id, status, amount_cents, provider, external_reference, init_point
            FROM meu_backup_db.commercial_checkouts WHERE draft_id = $1 ORDER BY id DESC LIMIT 1`,
         [draft.id],
       );
       if (winner.rows[0]) {
+        if (winner.rows[0].provider !== providerName) refuse(409, 'provedor_divergente');
         await repairProviderLink(pool, winner.rows[0], providerName);
-        return { checkout: winner.rows[0], reused: true, simulated: providerName === 'mock' };
+        return { checkout: winner.rows[0], reused: true, simulated: providerName === 'mock', initPoint: winner.rows[0].init_point || null };
       }
     }
     throw error;
@@ -161,8 +170,21 @@ async function openCheckout(pool, input) {
     client.release();
   }
   if (!subscriptionPublicId) {
-    await repairProviderLink(pool, checkoutRow, providerName);
-    return { checkout: checkoutRow, reused: true, simulated: checkoutRow.provider === 'mock' };
+    const linked = await pool.query(
+      `SELECT s.public_id, s.provider_subscription_id, s.amount_cents, trim(s.currency) AS currency
+         FROM meu_backup_db.commercial_subscriptions s
+         JOIN meu_backup_db.commercial_checkouts c ON c.id = s.checkout_id
+        WHERE c.external_reference = $1`,
+      [checkoutRow.external_reference],
+    );
+    if (providerName === 'mercadopago' && linked.rows[0] && !linked.rows[0].provider_subscription_id && !checkoutRow.init_point) {
+      subscriptionPublicId = linked.rows[0].public_id;
+      amountCents = Number(linked.rows[0].amount_cents);
+      currency = linked.rows[0].currency || 'BRL';
+    } else {
+      await repairProviderLink(pool, checkoutRow, providerName);
+      return { checkout: checkoutRow, reused: true, simulated: checkoutRow.provider === 'mock', initPoint: checkoutRow.init_point || null };
+    }
   }
   let remote = null;
   try {
@@ -187,6 +209,12 @@ async function openCheckout(pool, input) {
             SET provider_subscription_id = $2
           WHERE public_id = $1 AND provider_subscription_id IS NULL`,
         [subscriptionPublicId, remote.providerSubscriptionId],
+      );
+    }
+    if (remote && remote.initPoint) {
+      await pool.query(
+        `UPDATE meu_backup_db.commercial_checkouts SET init_point = $2 WHERE public_id = $1 AND init_point IS NULL`,
+        [checkoutRow.public_id, remote.initPoint],
       );
     }
   } catch (error) {

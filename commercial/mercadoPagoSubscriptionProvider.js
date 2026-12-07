@@ -10,6 +10,7 @@ const {
 
 const MP_API_BASE = 'https://api.mercadopago.com';
 const WEBHOOK_TS_TOLERANCE_MS = 5 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 15000;
 
 function saasCredentials() {
   return {
@@ -47,9 +48,24 @@ function assertSandboxReady() {
  * Assinatura sem plano fixo. O valor vem da cotação, em reais só na borda do fornecedor.
  * Não envia card_token_id: o checkout hospedado devolve init_point quando o sandbox estiver autorizado.
  */
+function sandboxPayerEmail(accountEmail) {
+  const current = String(accountEmail || '').trim();
+  if (current.toLowerCase().endsWith('@testuser.com')) return current;
+  const buyer = String(process.env.MERCADO_PAGO_SAAS_BUYER_TEST_USER || '');
+  const match = buyer.match(/^TESTUSER(\d+)$/i);
+  if (!match) return current;
+  return `test_user_${match[1]}@testuser.com`;
+}
+
+function notificationUrl() {
+  const value = String(process.env.MERCADO_PAGO_SAAS_NOTIFICATION_URL || '').trim();
+  if (!value.startsWith('https://')) return null;
+  return value;
+}
+
 function buildPreapprovalBody(input) {
   const amount = Number(input.amountCents) / 100;
-  return {
+  const body = {
     reason: 'Assinatura Agilizaiapp',
     external_reference: input.externalReference,
     payer_email: input.payerEmail,
@@ -59,9 +75,12 @@ function buildPreapprovalBody(input) {
       frequency: 1,
       frequency_type: 'months',
       transaction_amount: Number(amount.toFixed(2)),
-      currency_id: input.currency || 'BRL',
+      currency_id: input.currency,
     },
   };
+  if (!body.auto_recurring.currency_id) delete body.auto_recurring.currency_id;
+  if (input.notificationUrl) body.notification_url = input.notificationUrl;
+  return body;
 }
 
 function verifyWebhookSignature({ xSignature, xRequestId, dataId, secret, now = Date.now() }) {
@@ -133,6 +152,7 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
           ...(options.headers || {}),
         },
         body: options.body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
       const wrapped = new Error('timeout_fornecedor');
@@ -143,16 +163,22 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
     }
     const data = await readJson(response);
     if (!response.ok) {
-      const error = new Error('mercado_pago_recusou');
-      error.status = 502;
-      error.maybeCreated = options.method === 'POST';
+      const definitive = response.status >= 400 && response.status < 500;
+      const message = String(data.message || '');
+      const error = new Error(message.includes('test users') ? 'pagador_de_teste_obrigatorio' : 'mercado_pago_recusou');
+      error.status = definitive ? 409 : 502;
+      error.maybeCreated = options.method === 'POST' && !definitive;
       throw error;
     }
     return data;
   }
 
   async createSubscription(input) {
-    const body = buildPreapprovalBody(input);
+    const body = buildPreapprovalBody({
+      ...input,
+      payerEmail: sandboxPayerEmail(input.payerEmail),
+      notificationUrl: input.notificationUrl || notificationUrl(),
+    });
     const data = await this.request('/preapproval', {
       method: 'POST',
       headers: { 'X-Idempotency-Key': input.externalReference },
@@ -169,8 +195,23 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
 
   async searchByExternalReference(externalReference) {
     const data = await this.request(`/preapproval/search?external_reference=${encodeURIComponent(externalReference)}`, { method: 'GET' });
-    const found = data.results && data.results[0];
-    return found && found.id ? String(found.id) : null;
+    const matches = (data.results || []).filter((row) => row.external_reference === externalReference);
+    if (matches.length > 1) fail(409, 'referencia_ambigua');
+    return matches[0] && matches[0].id ? String(matches[0].id) : null;
+  }
+
+  async findApprovedPayment(externalReference) {
+    const data = await this.request(
+      `/v1/payments/search?external_reference=${encodeURIComponent(externalReference)}`,
+      { method: 'GET' },
+    );
+    const matches = (data.results || []).filter((row) => (
+      row.external_reference === externalReference && row.status === 'approved'
+    ));
+    if (matches.length > 1) fail(409, 'referencia_ambigua');
+    const row = matches[0];
+    if (!row || !row.id) return null;
+    return { id: String(row.id) };
   }
 
   async consultNotification({ topic, dataId }) {
@@ -198,13 +239,22 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
     }
     if (normalized === 'payment') {
       const data = await this.request(`/v1/payments/${encodeURIComponent(dataId)}`, { method: 'GET' });
+      let externalReference = data.external_reference || '';
+      const providerSubscriptionId = data.metadata && (data.metadata.preapproval_id || data.metadata.preapproval) || null;
+      if (!String(externalReference).startsWith('saas:') && providerSubscriptionId) {
+        const preapproval = await this.request(`/preapproval/${encodeURIComponent(providerSubscriptionId)}`, { method: 'GET' });
+        if (preapproval && String(preapproval.id) === String(providerSubscriptionId) && String(preapproval.external_reference || '').startsWith('saas:')) {
+          externalReference = preapproval.external_reference;
+        }
+      }
       return {
         kind: 'payment',
-        externalReference: data.external_reference || '',
+        externalReference,
         paymentStatus: normalizePaymentStatus(data.status),
         amountCents: centsFromReais(data.transaction_amount),
-        currency: data.currency_id || 'BRL',
+        currency: data.currency_id ? String(data.currency_id).trim() : null,
         externalPaymentId: String(data.id),
+        providerSubscriptionId: providerSubscriptionId ? String(providerSubscriptionId) : null,
       };
     }
     return { kind: 'ignored', paymentConfirmed: false };
@@ -217,4 +267,5 @@ module.exports = {
   verifyWebhookSignature,
   assertSandboxReady,
   saasCredentials,
+  sandboxPayerEmail,
 };

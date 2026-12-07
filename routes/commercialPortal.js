@@ -6,6 +6,9 @@ const { isCommercialPortalEnabled, isCommercialDemoEnabled, isCommercialOutboxEn
 const { assertCommercialTestPool } = require('../commercial/portalGuard');
 const { loadCatalog } = require('../commercial/catalogQuery');
 const journey = require('../commercial/commercialJourney');
+const { completeStep } = require('../commercial/onboardingCore');
+const { setPublished } = require('../commercial/selfServicePublication');
+const { issueOperationalSession } = require('../commercial/operationalIdentity');
 const { mountBilling } = require('./commercialBilling');
 const {
   isCommercialMockGatewayEnabled,
@@ -239,6 +242,11 @@ module.exports = function commercialPortal(pool) {
     catch (error) { next(error); }
   });
 
+  router.post('/me/operational-session', account, async (req, res, next) => {
+    try { res.json(await issueOperationalSession(pool, req.commercialAccountId)); }
+    catch (error) { next(error); }
+  });
+
   router.put('/me/password', account, async (req, res, next) => {
     try {
       res.json(await journey.changePassword(
@@ -253,6 +261,18 @@ module.exports = function commercialPortal(pool) {
   });
 
   mountBilling(router, { pool, account });
+
+  router.post('/onboarding/:flowKey/publication', account, async (req, res, next) => {
+    try {
+      res.json(await setPublished(pool, req.commercialAccountId, req.params.flowKey, req.body.published === true));
+    } catch (error) { next(error); }
+  });
+
+  router.post('/onboarding/:flowKey/:stepKey', account, async (req, res, next) => {
+    try {
+      res.json(await completeStep(pool, req.commercialAccountId, req.params.flowKey, req.params.stepKey, req.body));
+    } catch (error) { next(error); }
+  });
 
   router.use((error, _req, res, _next) => fail(res, error));
   return router;

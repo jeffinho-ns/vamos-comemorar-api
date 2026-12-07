@@ -117,7 +117,7 @@ test('concorrência real deixa uma operação financeira', async (t) => {
   const right = new Pool({ connectionString: TEST_URL, max: 1 });
   let server;
   try {
-    for (const file of ['027_commercial_journey.sql', '028_commercial_session_version.sql', '029_commercial_billing.sql', '030_commercial_provision_status.sql', '031_commercial_checkout_draft_unique.sql']) {
+    for (const file of ['027_commercial_journey.sql', '028_commercial_session_version.sql', '029_commercial_billing.sql', '030_commercial_provision_status.sql', '031_commercial_checkout_draft_unique.sql', '032_commercial_checkout_init_point.sql']) {
       await pool.query(fs.readFileSync(path.join(__dirname, '../../migrations/saas', file), 'utf8'));
     }
     const beforeOrgs = await pool.query('SELECT count(*)::int AS n FROM meu_backup_db.organizations');

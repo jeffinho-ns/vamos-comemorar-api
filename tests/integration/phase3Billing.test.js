@@ -99,7 +99,7 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
   const pool = new Pool({ connectionString: TEST_URL, max: 4 });
   let server;
   try {
-    for (const file of ['027_commercial_journey.sql', '028_commercial_session_version.sql', '029_commercial_billing.sql', '030_commercial_provision_status.sql', '031_commercial_checkout_draft_unique.sql']) {
+    for (const file of ['027_commercial_journey.sql', '028_commercial_session_version.sql', '029_commercial_billing.sql', '030_commercial_provision_status.sql', '031_commercial_checkout_draft_unique.sql', '032_commercial_checkout_init_point.sql']) {
       await pool.query(fs.readFileSync(path.join(__dirname, '../../migrations/saas', file), 'utf8'));
     }
     const beforeOrgs = await pool.query('SELECT count(*)::int AS n FROM meu_backup_db.organizations');
@@ -207,6 +207,28 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     });
     const pendingDraft = await pool.query(`SELECT status FROM meu_backup_db.commercial_drafts WHERE public_id = $1`, [pendingUser.draft.json.public_id]);
     assert.equal(pendingDraft.rows[0].status, 'awaiting_checkout');
+    const upgradeSig = signMock('evt-upgrade');
+    const upgraded = await request(server, {
+      method: 'POST', path: '/api/commercial/webhooks/mock',
+      headers: { 'x-signature': upgradeSig.signature, 'x-request-id': upgradeSig.requestId },
+      body: {
+        dataId: 'evt-upgrade', eventId: 'evt-upgrade', paymentId: 'pay-pending', sequence: 2,
+        externalReference: pendingCheckout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000, currency: 'BRL',
+      },
+    });
+    assert.equal(upgraded.json.applied, true);
+    assert.equal(upgraded.json.paymentStatus, 'approved');
+    const upgradedDraft = await pool.query(`SELECT status FROM meu_backup_db.commercial_drafts WHERE public_id = $1`, [pendingUser.draft.json.public_id]);
+    assert.equal(upgradedDraft.rows[0].status, 'awaiting_provisioning');
+    const replay = await request(server, {
+      method: 'POST', path: '/api/commercial/webhooks/mock',
+      headers: { 'x-signature': upgradeSig.signature, 'x-request-id': upgradeSig.requestId },
+      body: {
+        dataId: 'evt-upgrade', eventId: 'evt-upgrade', paymentId: 'pay-pending', sequence: 2,
+        externalReference: pendingCheckout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000, currency: 'BRL',
+      },
+    });
+    assert.equal(replay.json.duplicate, true);
 
     const divergeSig = signMock('evt-div');
     const diverged = await request(server, {

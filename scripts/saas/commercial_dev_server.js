@@ -23,11 +23,26 @@ process.env.SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_WEBHOOKS_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_FINANCE_PORTAL_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_SUBSCRIPTION_CHANGES_ENABLED = 'on';
+process.env.SAAS_SELF_SERVICE_ONBOARDING_ENABLED = 'on';
 
 const pool = new Pool({ connectionString, max: 4 });
 const app = express();
 app.use(cors({ origin: ['http://127.0.0.1:3020', 'http://localhost:3020'] }));
 app.use(express.json());
+const operational = require('../../routes/operationalPublicRead')(pool);
+app.use('/api/cardapio', operational.cardapio);
+app.use('/api/places', operational.places);
+app.use('/api/restaurant-areas', operational.areas);
+app.use('/api/restaurant-tables', operational.tables);
+const reservations = require('../../routes/operationalReservations')(pool);
+app.use('/api/restaurant-reservations', reservations.reservations);
+app.use('/api/large-reservations', reservations.large);
+app.use('/api/walk-ins', reservations.walkIns);
+app.use('/api/waitlist', reservations.waitlist);
+app.use('/api/restaurant-reservation-blocks', reservations.blocks);
+app.use('/api/restaurant-reservation-settings', reservations.settings);
+app.use('/api/admin/guest-lists', reservations.guestLists);
+app.use('/api', require('../../routes/operationalSession')(pool));
 app.use('/api/commercial', require('../../routes/commercialPortal')(pool));
 
 const port = Number(process.env.COMMERCIAL_PORT || 3016);

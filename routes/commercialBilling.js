@@ -11,8 +11,8 @@ const {
   isCommercialDemoEnabled,
 } = require('../commercial/flags');
 const billing = require('../commercial/billingCore');
-const { verifyWebhookSignature } = require('../commercial/mercadoPagoSubscriptionProvider');
-const { reconcileMercadoPago } = require('../commercial/mercadoPagoReconcile');
+const { verifyWebhookSignature, assertSandboxReady } = require('../commercial/mercadoPagoSubscriptionProvider');
+const { reconcileMercadoPago, reconcileKnownPayment } = require('../commercial/mercadoPagoReconcile');
 const { financeForAccount } = require('../commercial/billingCore');
 
 const MOCK_WEBHOOK_SECRET = 'saas-mock-webhook-not-a-secret';
@@ -103,7 +103,14 @@ function mountBilling(router, { pool, account }) {
     try {
       if (!billingEnabled(res)) return undefined;
       const result = await billing.markReturned(pool, req.commercialAccountId, req.params.publicId);
-      return res.json(result);
+      if (result.provider !== 'mercadopago') return res.json(result);
+      try {
+        assertSandboxReady();
+      } catch (_error) {
+        return res.json({ status: result.status, confirmed: false });
+      }
+      const synced = await reconcileKnownPayment(pool, result.externalReference);
+      return res.json({ status: result.status, confirmed: synced.confirmed === true, consulted: true });
     } catch (error) { return next(error); }
   });
 

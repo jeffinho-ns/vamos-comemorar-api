@@ -53,10 +53,24 @@ async function applyEvent(pool, event) {
     }
     const currency = String(event.currency || checkout.rows[0].currency || '').trim();
     if (event.currency && currency !== String(checkout.rows[0].currency || '').trim()) refuse(409, 'moeda_divergente');
+    if (event.provider === 'mercadopago' && !String(event.currency || '').trim()) {
+      await client.query(`UPDATE meu_backup_db.commercial_webhook_events SET outcome = 'moeda_ausente' WHERE id = $1`, [stored.rows[0].id]);
+      await client.query('COMMIT');
+      return { diverged: true, reason: 'moeda_ausente' };
+    }
     const subscription = await client.query(
-      `SELECT id, status FROM meu_backup_db.commercial_subscriptions WHERE checkout_id = $1 FOR UPDATE`,
+      `SELECT id, status, provider_subscription_id FROM meu_backup_db.commercial_subscriptions WHERE checkout_id = $1 FOR UPDATE`,
       [checkout.rows[0].id],
     );
+    if (
+      event.providerSubscriptionId
+      && subscription.rows[0].provider_subscription_id
+      && String(subscription.rows[0].provider_subscription_id) !== String(event.providerSubscriptionId)
+    ) {
+      await client.query(`UPDATE meu_backup_db.commercial_webhook_events SET outcome = 'associacao_divergente' WHERE id = $1`, [stored.rows[0].id]);
+      await client.query('COMMIT');
+      return { diverged: true, reason: 'associacao_divergente' };
+    }
     const invoice = await client.query(
       `SELECT id, cycle, status FROM meu_backup_db.commercial_invoices
         WHERE subscription_id = $1 ORDER BY cycle DESC LIMIT 1 FOR UPDATE`,
@@ -81,10 +95,23 @@ async function applyEvent(pool, event) {
        RETURNING id`,
       [invoice.rows[0].id, event.provider, event.externalPaymentId, event.paymentStatus, checkout.rows[0].amount_cents, checkout.rows[0].currency, sequence],
     );
+    const forward = { pending: ['approved', 'refused'], approved: ['refunded', 'chargeback'] };
     if (!payment.rows[0]) {
-      await client.query(`UPDATE meu_backup_db.commercial_webhook_events SET outcome = 'pagamento_duplicado' WHERE id = $1`, [stored.rows[0].id]);
-      await client.query('COMMIT');
-      return { duplicatePayment: true };
+      const currentPayment = await client.query(
+        `SELECT id, status FROM meu_backup_db.commercial_payments
+          WHERE provider = $1 AND external_id = $2 FOR UPDATE`,
+        [event.provider, event.externalPaymentId],
+      );
+      const currentStatus = currentPayment.rows[0] && currentPayment.rows[0].status;
+      if (!currentStatus || !(forward[currentStatus] || []).includes(event.paymentStatus)) {
+        await client.query(`UPDATE meu_backup_db.commercial_webhook_events SET outcome = 'pagamento_duplicado' WHERE id = $1`, [stored.rows[0].id]);
+        await client.query('COMMIT');
+        return { duplicatePayment: true, paymentStatus: currentStatus };
+      }
+      await client.query(
+        `UPDATE meu_backup_db.commercial_payments SET status = $2, sequence = $3 WHERE id = $1`,
+        [currentPayment.rows[0].id, event.paymentStatus, sequence],
+      );
     }
     if (event.paymentStatus === 'approved') {
       await client.query(`UPDATE meu_backup_db.commercial_invoices SET status = 'paid' WHERE id = $1`, [invoice.rows[0].id]);
@@ -127,11 +154,22 @@ async function markReturned(pool, accountId, checkoutPublicId) {
     `UPDATE meu_backup_db.commercial_checkouts
         SET status = 'returned'
       WHERE public_id = $1 AND account_id = $2 AND status = 'open'
-      RETURNING status`,
+      RETURNING status, provider, external_reference`,
     [checkoutPublicId, accountId],
   );
-  if (!updated.rows[0]) refuse(404, 'checkout_nao_encontrado');
-  return { status: 'returned', confirmed: false };
+  const row = updated.rows[0] || (await pool.query(
+    `SELECT status, provider, external_reference
+       FROM meu_backup_db.commercial_checkouts
+      WHERE public_id = $1 AND account_id = $2`,
+    [checkoutPublicId, accountId],
+  )).rows[0];
+  if (!row) refuse(404, 'checkout_nao_encontrado');
+  return {
+    status: row.status,
+    confirmed: false,
+    provider: row.provider,
+    externalReference: row.external_reference,
+  };
 }
 
 async function financeForAccount(pool, accountId) {

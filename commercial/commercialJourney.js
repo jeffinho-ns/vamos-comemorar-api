@@ -7,6 +7,7 @@ const { priceSelection } = require('./quoteBuilder');
 const { reviewDraft } = require('./reviewDraft');
 const { isFinancePortalEnabled } = require('./flags');
 const { financeForAccount } = require('./billingCore');
+const { readOnboarding } = require('./onboardingCore');
 const {
   hashSecret,
   validEmail,
@@ -315,6 +316,14 @@ async function portalSnapshot(pool, accountId) {
       [accountId],
     )
     : { rows: [] };
+  const checkout = await pool.query(
+    `SELECT public_id, status, provider
+       FROM meu_backup_db.commercial_checkouts
+      WHERE account_id = $1
+      ORDER BY id DESC
+      LIMIT 1`,
+    [accountId],
+  );
   let billing = { invoices: [], payments: [], note: 'Nenhuma cobrança foi criada.' };
   if (isFinancePortalEnabled()) {
     const finance = await financeForAccount(pool, accountId);
@@ -333,9 +342,10 @@ async function portalSnapshot(pool, accountId) {
     account: account.rows[0],
     business: business.rows[0] || null,
     draft: draft.rows[0] || null,
+    checkout: checkout.rows[0] || null,
     quote: quote.rows[0] || null,
     billing,
-    onboarding: { available: false, note: 'O wizard operacional não faz parte desta fase.' },
+    onboarding: await readOnboarding(pool, accountId),
     operationalAccess: false,
   };
 }
