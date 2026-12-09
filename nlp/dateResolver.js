@@ -175,6 +175,21 @@ function resolveDateFromText(text, options = {}) {
     return { ok: true, ...numeric };
   }
 
+  // A named month must never fall through to a relative weekday in another month.
+  const months = ['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  const named = normalized.match(/\b(?:em|de|para|no mes de)\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+(?:de\s+)?(20\d{2}))?\b/);
+  if (named) {
+    const month = months.indexOf(named[1])+1;
+    const year = named[2] ? Number(named[2]) : today.year + (month < today.month ? 1 : 0);
+    const explicitDay = normalized.match(/\b(?:dia\s+)?(\d{1,2})\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/);
+    if (explicitDay) {
+      const day = Number(explicitDay[1]);
+      const dt = new Date(Date.UTC(year,month-1,day));
+      if (day > 0 && dt.getUTCMonth() === month-1) return {ok:true,iso:toIsoDate(year,month,day),confidence:'high',source:'named_month_date'};
+    }
+    return {ok:false,confidence:'low',reason:'month_requires_day',month,year,needsConfirmation:true};
+  }
+
   const dayOnly = normalized.match(/\bdia\s+(\d{1,2})\b/);
   if (dayOnly) {
     const day = Number(dayOnly[1]);
@@ -260,7 +275,7 @@ function formatReservationDateLabels(iso) {
 
 function resolveDateFromConversation(userText, messageHistory = []) {
   const direct = resolveDateFromText(userText);
-  if (direct.ok) return direct;
+  if (direct.ok || direct.reason === 'month_requires_day') return direct;
 
   const history = Array.isArray(messageHistory) ? messageHistory : [];
   for (let index = history.length - 1; index >= 0; index -= 1) {
