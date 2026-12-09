@@ -11,6 +11,17 @@ const { canonicalizeAdminFaqTopic } = require('../services/agent/faqTopicCanonic
 const { invalidateFaqCache } = require('../services/agent/faqPrefetchService');
 const { runFaqReadTest } = require('../services/agent/faqSandbox');
 
+const { normalizeValidity } = require('../services/agent/faqValidity');
+const VALIDITY_KEYS = ['validity_type','valid_from','valid_until','weekdays','priority'];
+function hasValidity(body) { return VALIDITY_KEYS.some(k => Object.prototype.hasOwnProperty.call(body || {}, k)); }
+function validateValidity(body, existing = {}) {
+  const merged = {};
+  for (const k of VALIDITY_KEYS) {
+    const v = Object.prototype.hasOwnProperty.call(body || {}, k) ? body[k] : existing[k];
+    if (v !== undefined) merged[k] = v instanceof Date ? v.toISOString().slice(0,10) : v;
+  }
+  return normalizeValidity(merged);
+}
 function normalizeTopic(topic) {
   const raw = String(topic || '')
     .trim()
@@ -48,6 +59,7 @@ function mapFaqRow(row) {
     is_active: Boolean(row.is_active),
     updated_at: row.updated_at,
     created_at: row.created_at,
+    ...Object.fromEntries(VALIDITY_KEYS.map(k => [k, row[k]])),
   };
 }
 
@@ -114,7 +126,7 @@ module.exports = (pool) => {
         const result = await queryWithRlsContext(
           pool,
           faqReadRlsContext(access),
-          `SELECT id, establishment_id, topic, answer, category, is_active, updated_at, created_at
+          `SELECT *
              FROM establishment_faq
             WHERE establishment_id = $1
               ${includeInactive ? '' : 'AND is_active = TRUE'}
@@ -212,13 +224,18 @@ module.exports = (pool) => {
           });
         }
 
+        let validity;
+        try { if (hasValidity(req.body)) validity = validateValidity(req.body); }
+        catch (e) { return res.status(400).json({success:false,message:e.message}); }
         const result = await queryWithRlsContext(
           pool,
           rlsCtx,
+          validity ? `INSERT INTO establishment_faq (establishment_id, topic, answer, category, organization_id, is_active, validity_type, valid_from, valid_until, weekdays, priority, updated_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW()) RETURNING *` :
           `INSERT INTO establishment_faq (establishment_id, topic, answer, category, is_active, organization_id, updated_at)
            VALUES ($1, $2, $3, $4, TRUE, $5, NOW())
-           RETURNING id, establishment_id, topic, answer, category, is_active, updated_at, created_at`,
-          [establishmentId, topic, answer, category, organizationId],
+           RETURNING *`,
+          validity ? [establishmentId, topic, answer, category, organizationId, req.body.is_active !== false, ...VALIDITY_KEYS.map(k => validity[k])] : [establishmentId, topic, answer, category, organizationId],
         );
 
         invalidateFaqCache(establishmentId);
@@ -267,7 +284,7 @@ module.exports = (pool) => {
         const existing = await queryWithRlsContext(
           pool,
           faqReadRlsContext(access),
-          `SELECT id, establishment_id, organization_id, topic, answer, category, is_active
+          `SELECT *
              FROM establishment_faq
             WHERE id = $1 AND establishment_id = $2
             LIMIT 1`,
@@ -288,9 +305,13 @@ module.exports = (pool) => {
           (await resolveOrgForEstablishment(pool, establishmentId));
         const rlsCtx = rlsContextFromRequest(req, organizationId) || faqReadRlsContext(access);
 
+        let validity;
+        try { if (hasValidity(req.body)) validity = validateValidity(req.body, existing.rows[0]); }
+        catch (e) { return res.status(400).json({success:false,message:e.message}); }
         const result = await queryWithRlsContext(
           pool,
           rlsCtx,
+          validity ? `UPDATE establishment_faq SET topic=$1, answer=$2, category=$3, is_active=$4, organization_id=COALESCE(organization_id,$7), validity_type=$8, valid_from=$9, valid_until=$10, weekdays=$11, priority=$12, updated_at=NOW() WHERE id=$5 AND establishment_id=$6 RETURNING *` :
           `UPDATE establishment_faq
               SET topic = $1,
                   answer = $2,
@@ -299,8 +320,8 @@ module.exports = (pool) => {
                   organization_id = COALESCE(organization_id, $7),
                   updated_at = NOW()
             WHERE id = $5 AND establishment_id = $6
-            RETURNING id, establishment_id, topic, answer, category, is_active, updated_at, created_at`,
-          [nextTopic, nextAnswer, nextCategory, nextActive, faqId, establishmentId, organizationId],
+            RETURNING *`,
+          [nextTopic, nextAnswer, nextCategory, nextActive, faqId, establishmentId, organizationId, ...(validity ? VALIDITY_KEYS.map(k => validity[k]) : [])],
         );
 
         invalidateFaqCache(establishmentId);
