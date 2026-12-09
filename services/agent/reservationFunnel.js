@@ -858,7 +858,7 @@ function normalizeTimeHHmm(text, options = {}) {
     }
   }
 
-  let match = raw.match(/\b(\d{1,2})\s*[:h]\s*(\d{2})\b/i);
+  let match = raw.match(/\b(\d{1,2})\s*[:h]\s*(\d{2})(?:\s*h(?:rs?|oras)?)?\b/i);
   if (match) {
     const h = Math.min(23, Number(match[1]));
     const m = Math.min(59, Number(match[2]));
