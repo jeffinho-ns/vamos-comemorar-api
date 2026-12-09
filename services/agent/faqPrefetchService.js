@@ -1,3 +1,4 @@
+const { isFaqApplicable } = require('./faqValidity');
 const OpenAI = require('openai');
 const { buildFaqTopicCandidates, getDefaultFaqAnswer } = require('./agentTools');
 const {
@@ -78,7 +79,7 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
   const exactTopic = normalizeTopicKey(topicHint);
   if (exactTopic && !candidates.includes(exactTopic)) {
     const exact = await pool.query(
-      `SELECT topic, answer, updated_at
+      `SELECT *
          FROM establishment_faq
         WHERE establishment_id = $1
           AND topic = $2
@@ -87,7 +88,7 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
       [establishmentId, exactTopic]
     );
     const row = exact.rows[0];
-    if (row?.answer) {
+    if (row?.answer && isFaqApplicable(row, null)) {
       return {
         topic: row.topic,
         answer: String(row.answer).trim(),
@@ -99,7 +100,7 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
   let best = null;
   for (const candidate of candidates) {
     const result = await pool.query(
-      `SELECT topic, answer, updated_at
+      `SELECT *
          FROM establishment_faq
         WHERE establishment_id = $1
           AND topic = $2
@@ -108,7 +109,7 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
       [establishmentId, candidate]
     );
     const row = result.rows[0];
-    if (!row?.answer) continue;
+    if (!row?.answer || !isFaqApplicable(row, null)) continue;
     const updatedAt = row.updated_at ? new Date(row.updated_at).getTime() : 0;
     if (!best || updatedAt > best.updatedAt) {
       best = {
@@ -182,7 +183,7 @@ async function loadAllActiveFaqsFromDb(pool, establishmentId) {
   let rows = [];
   try {
     const result = await pool.query(
-      `SELECT topic, answer, updated_at
+      `SELECT *
          FROM establishment_faq
         WHERE establishment_id = $1
           AND is_active = TRUE
@@ -200,7 +201,7 @@ async function loadAllActiveFaqsFromDb(pool, establishmentId) {
   for (const row of rows) {
     const topic = String(row.topic || '').trim();
     const answer = String(row.answer || '').trim();
-    if (!topic || !answer) continue;
+    if (!topic || !answer || !isFaqApplicable(row, null)) continue;
     entries.push({
       topic,
       answer,
@@ -268,7 +269,7 @@ async function loadFaqsMatchingDateMention(
   const pushRow = (row) => {
     const topic = String(row.topic || '').trim();
     const answer = String(row.answer || '').trim();
-    if (!topic || !answer || seenTopics.has(topic)) return;
+    if (!topic || !answer || seenTopics.has(topic) || !isFaqApplicable(row, parsed?.ok ? parsed.iso : null)) return;
     seenTopics.add(topic);
     entries.push({
       topic,
@@ -277,12 +278,27 @@ async function loadFaqsMatchingDateMention(
     });
   };
 
+  if (parsed?.ok && parsed.iso) {
+    try {
+      const result = await pool.query(
+        `SELECT * FROM establishment_faq WHERE establishment_id = $1 AND is_active = TRUE ORDER BY updated_at DESC NULLS LAST`,
+        [establishment]
+      );
+      for (const row of (result.rows || []).sort((a,b) => (b.priority || 0) - (a.priority || 0))) {
+        if (row.validity_type && !['legacy','permanent'].includes(row.validity_type) &&
+            (looksLikeEventProgramQuestion(userText) ? row.category === 'evento' : patterns.some(p => String(row.topic+' '+row.answer).includes(p)))) pushRow(row);
+      }
+    } catch (error) {
+      console.warn('[faqPrefetchService] falha busca vigência:', error.message);
+    }
+  }
+
   if (patterns.length) {
     const orClauses = patterns.map((_, i) => `(topic ILIKE $${i + 2} OR answer ILIKE $${i + 2})`);
     const params = [establishment, ...patterns.map((p) => `%${p}%`)];
     try {
       const result = await pool.query(
-        `SELECT topic, answer, updated_at
+        `SELECT *
            FROM establishment_faq
           WHERE establishment_id = $1
             AND is_active = TRUE
@@ -300,7 +316,7 @@ async function loadFaqsMatchingDateMention(
   if (looksLikeEventProgramQuestion(userText)) {
     try {
       const eventResult = await pool.query(
-        `SELECT topic, answer, updated_at
+        `SELECT *
            FROM establishment_faq
           WHERE establishment_id = $1
             AND is_active = TRUE
@@ -323,7 +339,7 @@ async function loadFaqsMatchingDateMention(
   if (/\b(vespera|pre[- ]?feriado|feriado)\b/.test(normalized)) {
     try {
       const holidayResult = await pool.query(
-        `SELECT topic, answer, updated_at
+        `SELECT *
            FROM establishment_faq
           WHERE establishment_id = $1
             AND is_active = TRUE
