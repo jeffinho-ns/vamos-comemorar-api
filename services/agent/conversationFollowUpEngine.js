@@ -97,6 +97,16 @@ function conversationWaId(waId) {
 }
 
 function shouldSkipConversationFollowUp({ messages = [], workingState = {} } = {}) {
+  // A pendência da casa não é inatividade do cliente.
+  const latest = messages.find((row) => row?.direction === 'outbound' &&
+    !String(row.intent || '').startsWith('CONVO_FOLLOWUP_'));
+  const reply = String(latest?.body || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const user = String(messages.find((row) => row?.direction === 'inbound')?.body || '')
+    .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (Number(workingState.establishment_id) === 8 &&
+      (/\b(?:aguardo|estou esperando|to esperando)\b.{0,80}\b(?:confirmacao|confirmar|programacao|retorno)\b/.test(user) ||
+       /\b(?:vou|preciso|deixa eu|ainda preciso)\b.{0,60}\bconfirmar\b.{0,60}\b(?:equipe|programacao)\b/.test(reply) ||
+       /\b(?:programacao|confirmacao)\b.{0,80}\b(?:sem confirmacao|nao confirmada|precisa vir do atendimento)\b/.test(reply))) return true;
   if (reservationAlreadyCreated(workingState)) return true;
   if (hasCreatedReservationIntent(messages)) return true;
   if (lastAssistantClosedReservation(outboundToHistory(messages))) return true;
@@ -138,7 +148,7 @@ async function processConversationFollowUpBatch(pool, app) {
       try {
       const messages = await lastMessages(pool, conversation.id);
       const memory = await getMemory(pool, conversation.id).catch(() => ({ workingState: {} }));
-      if (shouldSkipConversationFollowUp({ messages, workingState: memory?.workingState || {} })) {
+      if (shouldSkipConversationFollowUp({ messages, workingState: { ...(memory?.workingState || {}), establishment_id: establishmentId } })) {
         continue;
       }
       const lastUser = messages.find((row) => row.direction === 'inbound');
