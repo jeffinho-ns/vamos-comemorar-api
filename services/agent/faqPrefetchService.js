@@ -257,12 +257,13 @@ async function loadFaqsMatchingDateMention(
   pool,
   establishmentId,
   userText,
-  messageHistory = []
+  messageHistory = [],
+  temporalOptions = {}
 ) {
   const establishment = Number(establishmentId);
   if (!Number.isFinite(establishment) || establishment <= 0 || !pool) return [];
 
-  const parsed = resolveDateFromConversation(String(userText || ''), messageHistory);
+  const parsed = resolveDateFromConversation(String(userText || ''), messageHistory, temporalOptions);
   const patterns = parsed?.ok && parsed.iso ? buildDateSearchPatterns(parsed.iso) : [];
   const timeMatch = String(userText || '').match(/\b(?:[01]?\d|2[0-3])(?::[0-5]\d\s*h?|h(?:[0-5]\d)?)(?!\w)/i);
   const timeParts = timeMatch?.[0].match(/^(\d{1,2})(?:[:h](\d{2}))?/i);
@@ -662,13 +663,13 @@ async function loadRelevantFaqsForEstablishment(
   pool,
   establishmentId,
   topicHints = [],
-  { maxChars = FAQ_MAX_CHARS_PER_TURN, funnelActive = false, userText = '', extraTopics = [], messageHistory = [] } = {}
+  { maxChars = FAQ_MAX_CHARS_PER_TURN, funnelActive = false, userText = '', extraTopics = [], messageHistory = [], referenceDateIso } = {}
 ) {
   const establishment = Number(establishmentId);
   if (!Number.isFinite(establishment) || establishment <= 0 || !pool) return [];
 
   const userQuestion = String(userText || '').trim();
-  const datedEntries = userQuestion ? await loadFaqsMatchingDateMention(pool, establishment, userQuestion, messageHistory) : [];
+  const datedEntries = userQuestion ? await loadFaqsMatchingDateMention(pool, establishment, userQuestion, messageHistory, { referenceDateIso }) : [];
   if (userQuestion) {
     const catalog = await loadActiveFaqCatalog(pool, establishment);
     const exactMatches = findExactTitleMatches([...datedEntries, ...catalog.filter(e => !datedEntries.some(d => d.topic === e.topic))], userQuestion);
