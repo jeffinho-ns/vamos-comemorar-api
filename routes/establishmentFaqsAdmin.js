@@ -143,6 +143,8 @@ module.exports = (pool) => {
         if (!(await establishmentExists(pool, establishmentId))) {
           return res.status(404).json({ success: false, message: 'Estabelecimento não encontrado.' });
         }
+        const access = await assertCanAccessFaqEstablishment(pool, req, establishmentId);
+        if (!access.ok) return res.status(403).json({ success: false, message: 'Acesso negado a este estabelecimento.' });
         const message = String(req.body?.message || '').trim();
         if (!message || message.length > 500) {
           return res.status(400).json({
@@ -196,6 +198,8 @@ module.exports = (pool) => {
           return res.status(404).json({ success: false, message: 'Estabelecimento não encontrado.' });
         }
 
+        const access = await assertCanAccessFaqEstablishment(pool, req, establishmentId);
+        if (!access.ok) return res.status(403).json({ success: false, message: 'Acesso negado a este estabelecimento.' });
         let organizationId = await resolveOrgForEstablishment(pool, establishmentId);
         if (!organizationId) {
           organizationId = await resolveOrganizationIdForUser(pool, req.user);
