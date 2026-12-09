@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { assertPilotEmail, isNewSalesPaused } = require('./flags');
 const { priceSelection } = require('./quoteBuilder');
 const { now } = require('./billingClock');
 const MockPaymentProvider = require('./mockPaymentProvider');
@@ -108,6 +109,8 @@ async function openCheckout(pool, input) {
       if (checkoutRow) {
         /* chave já persistida por outra tentativa */
       } else {
+      if (isNewSalesPaused()) refuse(409, 'contratacao_pausada');
+      assertPilotEmail(payerEmail);
       const quote = await latestQuote(client, draft.id);
       if (!quote) refuse(409, 'cotacao_ausente');
       if (new Date(quote.valid_until).getTime() < now().getTime()) refuse(409, 'cotacao_expirada');
@@ -242,4 +245,5 @@ module.exports = {
   refundLatest: ledger.refundLatest,
   openDispute: ledger.openDispute,
   requestChange: ledger.requestChange,
+  cancelPendingChange: ledger.cancelPendingChange,
 };

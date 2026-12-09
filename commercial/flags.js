@@ -21,6 +21,8 @@ const FLAG_NAMES = Object.freeze([
   'SAAS_COMMERCIAL_OUTBOX_ENABLED',
   'SAAS_COMMERCIAL_BILLING_ENABLED',
   'SAAS_COMMERCIAL_CHECKOUT_ENABLED',
+  'SAAS_COMMERCIAL_NEW_SALES_PAUSED',
+  'SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED',
   'SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED',
   'SAAS_COMMERCIAL_MP_SANDBOX_ENABLED',
   'MERCADO_PAGO_SAAS_ENABLED',
@@ -81,12 +83,41 @@ function isCommercialCheckoutEnabled() {
   return isFlagOn('SAAS_COMMERCIAL_CHECKOUT_ENABLED');
 }
 
+function isNewSalesPaused() {
+  return isFlagOn('SAAS_COMMERCIAL_NEW_SALES_PAUSED');
+}
+
+function isPilotAllowlistEnabled() {
+  return isFlagOn('SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED');
+}
+
+function pilotAllowlist() {
+  return String(process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST || '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function assertPilotEmail(email) {
+  if (!isPilotAllowlistEnabled()) return;
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!pilotAllowlist().includes(normalized)) {
+    const error = new Error('email_fora_da_allowlist');
+    error.status = 403;
+    throw error;
+  }
+}
+
 function isCommercialMockGatewayEnabled() {
   return isFlagOn('SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED');
 }
 
 function isMercadoPagoSandboxEnabled() {
   return isFlagOn('SAAS_COMMERCIAL_MP_SANDBOX_ENABLED');
+}
+
+function localDevMockGateway(env = process.env) {
+  return env.SAAS_COMMERCIAL_MP_SANDBOX_ENABLED === 'on' ? 'off' : 'on';
 }
 
 function isMercadoPagoSaasEnabled() {
@@ -140,8 +171,12 @@ module.exports = {
   isCommercialOutboxEnabled,
   isCommercialBillingEnabled,
   isCommercialCheckoutEnabled,
+  isNewSalesPaused,
+  isPilotAllowlistEnabled,
+  assertPilotEmail,
   isCommercialMockGatewayEnabled,
   isMercadoPagoSandboxEnabled,
+  localDevMockGateway,
   isMercadoPagoSaasEnabled,
   isMercadoPagoSandboxAuthorized,
   isMercadoPagoProductionEnabled,

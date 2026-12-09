@@ -194,7 +194,7 @@ function mountBilling(router, { pool, account }) {
         topic: (req.body && (req.body.type || req.body.topic)) || 'payment',
         dataId: String(dataId),
       });
-      return res.status(202).json(reconciled);
+      return res.status(200).json(reconciled);
     } catch (error) { return next(error); }
   });
 
@@ -237,6 +237,13 @@ function mountBilling(router, { pool, account }) {
         pool, req.commercialAccountId, req.body.keys || [], mode,
       );
       return res.status(201).json({ ...change, immediate: false, proportional: false });
+    } catch (error) { return next(error); }
+  });
+
+  router.post('/billing/changes/cancel', account, async (req, res, next) => {
+    try {
+      if (!isSubscriptionChangesEnabled()) return res.status(404).json({ error: 'not_found' });
+      return res.json(await billing.cancelPendingChange(pool, req.commercialAccountId));
     } catch (error) { return next(error); }
   });
 

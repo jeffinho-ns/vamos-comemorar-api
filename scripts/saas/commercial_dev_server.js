@@ -8,6 +8,7 @@ const express = require('express');
 const cors = require('cors');
 const { Pool } = require('pg');
 const { assertIsolatedDatabase } = require('./assert_isolated_database');
+const { localDevMockGateway } = require('../../commercial/flags');
 
 const connectionString = process.env.SAAS_TEST_DATABASE_URL;
 assertIsolatedDatabase(connectionString, { DATABASE_URL: connectionString });
@@ -19,7 +20,7 @@ process.env.SAAS_COMMERCIAL_DEMO_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_OUTBOX_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_BILLING_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_CHECKOUT_ENABLED = 'on';
-process.env.SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED = 'on';
+process.env.SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED = localDevMockGateway();
 process.env.SAAS_COMMERCIAL_WEBHOOKS_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_FINANCE_PORTAL_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_SUBSCRIPTION_CHANGES_ENABLED = 'on';
@@ -47,5 +48,6 @@ app.use('/api/commercial', require('../../routes/commercialPortal')(pool));
 
 const port = Number(process.env.COMMERCIAL_PORT || 3016);
 app.listen(port, '127.0.0.1', () => {
-  console.log(`Portal comercial local em 127.0.0.1:${port}`);
+  const gateway = process.env.SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED === 'on' ? 'mock' : 'sandbox';
+  console.log(`Portal comercial local em 127.0.0.1:${port} gateway=${gateway}`);
 });

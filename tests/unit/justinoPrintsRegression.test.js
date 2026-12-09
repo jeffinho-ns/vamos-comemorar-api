@@ -20,7 +20,7 @@ const { tryFaqFirstReply } = require('../../services/agent/agentService');
 const JUSTINO_ID = 1;
 const MID_FUNNEL = {
   establishment_id: JUSTINO_ID,
-  reservation_date: '2026-11-27',
+  reservation_date: '2026-12-18',
   reservation_time: '21:00',
   quantidade_convidados: 8,
 };
@@ -166,14 +166,16 @@ test('FAQ direta: atrações sem evento respondem com a ficha da sexta da reserv
   const result = await tryFaqFirstReply({
     pool: justinoPool(),
     messageHistory: [
-      { role: 'user', content: 'Seria para 27/11' },
-      { role: 'assistant', content: 'Perfeito, sexta-feira, 27/11. Que horas pretende chegar e para quantas pessoas?' },
+      { role: 'user', content: 'Seria para 18/12/2026' },
+      { role: 'assistant', content: 'Perfeito, sexta-feira, 18/12. Que horas pretende chegar e para quantas pessoas?' },
       { role: 'user', content: 'Quais são as atrações?' },
     ],
     context: { lockedEstablishmentId: JUSTINO_ID, lockedEstablishmentName: 'Seu Justino' },
     memory: { workingState: MID_FUNNEL },
   });
-  assert.match(result.replyText, /sertanejo, pagode e DJ/);
+  assert.match(result.replyText, /Às sextas a casa funciona/);
+  assert.match(result.replyText, /pagode ao vivo/);
+  assert.doesNotMatch(result.replyText, /Aos sábados/);
   assert.doesNotMatch(result.replyText, /confirmar com a equipe/i);
 });
 

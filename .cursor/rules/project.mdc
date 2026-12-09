@@ -1,0 +1,20 @@
+---
+description: Projeto AgilizaiApp — API/Backend (Node.js) — contexto e regras específicas
+alwaysApply: true
+---
+
+# AgilizaiApp — API (Node.js)
+
+> Documento mestre deste repo: **`agilizaiapp.mdc`** (regras de ouro, modelo `gpt-5.5` homologado, operação Highline). Leia antes de agir. Regras gerais (estilo, segurança, testes, git) já vêm das rules `common-*` — **não as repita aqui**.
+
+## Stack (real)
+- Node.js em **JavaScript** (este repo NÃO é TypeScript). Validar entrada com os `validators/` existentes antes de tocar no banco.
+- PostgreSQL via `pg` (`config/database.js`, variável `DATABASE_URL`).
+- Consumida pelo app `agilizaiapp` (Flutter) e pelo web `vamos-comemorar-next`.
+
+## Específico deste repo
+- **Em produção** (Highline, Seu Justino, Xic Hop…). Mudanças exigem cuidado redobrado.
+- Agente conversacional: caminho oficial `services/agent/*`. `services/aiService.js` é legado/deprecated.
+- Segurança e autorização moram **aqui** (API), nunca no cliente. Recalcular preços/valores no servidor.
+- Sempre criar migration para mudança de schema.
+- Responder sempre em português.

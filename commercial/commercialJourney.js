@@ -5,7 +5,7 @@ const bcrypt = require('bcryptjs');
 const { assertTransition } = require('./journeyState');
 const { priceSelection } = require('./quoteBuilder');
 const { reviewDraft } = require('./reviewDraft');
-const { isFinancePortalEnabled } = require('./flags');
+const { assertPilotEmail, isFinancePortalEnabled } = require('./flags');
 const { financeForAccount } = require('./billingCore');
 const { readOnboarding } = require('./onboardingCore');
 const {
@@ -85,6 +85,7 @@ async function signup(pool, input) {
   if (!validEmail(email) || !validPhone(input.phone)) refuse(400, 'contato_invalido');
   if (!validPassword(input.password) || input.password !== input.passwordConfirmation) refuse(400, 'senha_invalida');
   if (input.acceptTerms !== true) refuse(400, 'termos_obrigatorios');
+  assertPilotEmail(email);
 
   const existing = await pool.query(
     `SELECT id FROM meu_backup_db.commercial_accounts WHERE email = $1`,
@@ -358,6 +359,7 @@ async function portalSnapshot(pool, accountId) {
         payments: finance.payments,
         subscription: finance.subscription,
         items: finance.items,
+        pendingChange: finance.pendingChange,
         note: 'Fatura comercial. Não é documento fiscal.',
         simulated: (checkout.rows[0]?.provider || 'mock') !== 'mercadopago',
       };

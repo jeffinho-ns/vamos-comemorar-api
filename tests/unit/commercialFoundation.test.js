@@ -25,6 +25,7 @@ const { evaluatePublicChannel, suspensionEffect } = require('../../commercial/pu
 const {
   flagSnapshot,
   isCommercialEntitlementsEnforced,
+  localDevMockGateway,
   selfServiceProductFlags,
 } = require('../../commercial/flags');
 const { annotateCommercialDecision } = require('../../commercial/annotateEntitlements');
@@ -256,6 +257,12 @@ test('publicação self-service não abre reserva sem configuração e o gerenci
   const managed = evaluatePublicChannel({ commercialMode: 'managed', channel: 'cardapio' });
   assert.equal(managed.applies, false);
   assert.equal(managed.allowPublicCreate, null);
+});
+
+test('servidor local não liga o mock quando o sandbox já está autorizado', () => {
+  assert.equal(localDevMockGateway({ SAAS_COMMERCIAL_MP_SANDBOX_ENABLED: 'on' }), 'off');
+  assert.equal(localDevMockGateway({ SAAS_COMMERCIAL_MP_SANDBOX_ENABLED: 'true' }), 'on');
+  assert.equal(localDevMockGateway({}), 'on');
 });
 
 test('guarda de banco recusa host remoto e aceita localhost sem imprimir a URL', () => {

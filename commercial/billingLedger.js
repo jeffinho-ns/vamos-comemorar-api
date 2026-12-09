@@ -179,7 +179,7 @@ async function financeForAccount(pool, accountId) {
     [accountId],
   );
   const sub = subscription.rows[0];
-  if (!sub) return { subscription: null, items: [], invoices: [], payments: [] };
+  if (!sub) return { subscription: null, items: [], invoices: [], payments: [], pendingChange: null };
   const items = await pool.query(
     `SELECT i.item_key, i.unit_cents, i.quantity, i.status
        FROM meu_backup_db.commercial_subscription_items i
@@ -202,7 +202,22 @@ async function financeForAccount(pool, accountId) {
       WHERE s.public_id = $1 ORDER BY p.id`,
     [sub.public_id],
   );
-  return { subscription: sub, items: items.rows, invoices: invoices.rows, payments: payments.rows };
+  const pending = await pool.query(
+    `SELECT r.status, r.requested_keys, r.amount_cents, r.apply_at
+       FROM meu_backup_db.commercial_change_requests r
+       JOIN meu_backup_db.commercial_subscriptions s ON s.id = r.subscription_id
+      WHERE s.public_id = $1 AND r.status = 'pending'
+      ORDER BY r.id DESC
+      LIMIT 1`,
+    [sub.public_id],
+  );
+  return {
+    subscription: sub,
+    items: items.rows,
+    invoices: invoices.rows,
+    payments: payments.rows,
+    pendingChange: pending.rows[0] || null,
+  };
 }
 
 async function openNextCycle(pool, accountId) {
@@ -330,6 +345,40 @@ async function requestChange(pool, accountId, keys, mode) {
   return created.rows[0];
 }
 
+async function cancelPendingChange(pool, accountId) {
+  const pending = await pool.query(
+    `SELECT r.id
+       FROM meu_backup_db.commercial_change_requests r
+       JOIN meu_backup_db.commercial_subscriptions s ON s.id = r.subscription_id
+      WHERE s.account_id = $1 AND r.status = 'pending'
+      ORDER BY r.id DESC
+      LIMIT 1`,
+    [accountId],
+  );
+  if (!pending.rows[0]) refuse(404, 'alteracao_ausente');
+  const updated = await pool.query(
+    `UPDATE meu_backup_db.commercial_change_requests
+        SET status = 'canceled'
+      WHERE id = $1 AND status = 'pending'
+      RETURNING id`,
+    [pending.rows[0].id],
+  );
+  if (!updated.rows[0]) refuse(409, 'alteracao_ausente');
+  const subscription = await pool.query(
+    `SELECT amount_cents
+       FROM meu_backup_db.commercial_subscriptions
+      WHERE account_id = $1
+      ORDER BY id DESC
+      LIMIT 1`,
+    [accountId],
+  );
+  return {
+    status: 'canceled',
+    immediate: false,
+    subscriptionAmountCents: Number(subscription.rows[0].amount_cents),
+  };
+}
+
 module.exports = {
   applyEvent,
   markReturned,
@@ -339,4 +388,5 @@ module.exports = {
   refundLatest,
   openDispute,
   requestChange,
+  cancelPendingChange,
 };

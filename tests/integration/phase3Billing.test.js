@@ -93,6 +93,12 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     'SAAS_COMMERCIAL_SUBSCRIPTION_CHANGES_ENABLED',
   ];
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const pausedBefore = process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED;
+  const pilotFlagBefore = process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED;
+  const pilotListBefore = process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST;
+  delete process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED;
+  delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED;
+  delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST;
   process.env.JWT_SECRET = SECRET;
   for (const key of keys.slice(1)) process.env[key] = 'on';
   process.env.SAAS_COMMERCIAL_MP_SANDBOX_ENABLED = 'off';
@@ -109,6 +115,20 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     app.use('/api/commercial', commercialPortal(pool));
     server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+    process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED = 'on';
+    process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST = 'fase3-piloto@example.test';
+    const outside = await request(server, {
+      method: 'POST', path: '/api/commercial/signup',
+      body: {
+        fullName: 'Fora da Lista', email: 'fase3-fora@example.test', phone: '11933332222',
+        password: PASSWORD, passwordConfirmation: PASSWORD, acceptTerms: true,
+      },
+    });
+    assert.equal(outside.status, 403);
+    assert.equal(outside.json.error, 'email_fora_da_allowlist');
+    delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED;
+    delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST;
 
     const main = await readyAccount(server, 'fase3-a@example.test');
     const checkout = await request(server, {
@@ -128,6 +148,19 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     const subs = await pool.query(`SELECT count(*)::int AS n FROM meu_backup_db.commercial_subscriptions s
       JOIN meu_backup_db.commercial_accounts a ON a.id = s.account_id WHERE a.email = 'fase3-a@example.test'`);
     assert.equal(subs.rows[0].n, 1);
+
+    process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED = 'on';
+    const reusedWhilePaused = await request(server, {
+      method: 'POST', path: `/api/commercial/drafts/${main.draft.json.public_id}/checkout`,
+      headers: main.headers, token: main.token, body: {},
+    });
+    assert.equal(reusedWhilePaused.json.reused, true);
+    const returnedWhilePaused = await request(server, {
+      method: 'POST', path: `/api/commercial/checkouts/${checkout.json.checkout.public_id}/return`,
+      token: main.token,
+    });
+    assert.equal(returnedWhilePaused.json.confirmed, false);
+    delete process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED;
 
     const returned = await request(server, {
       method: 'POST', path: `/api/commercial/checkouts/${checkout.json.checkout.public_id}/return`,
@@ -182,6 +215,18 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     assert.equal(finance.json.items.length, 2);
     assert.equal(finance.json.invoices[0].amount_cents, 60000);
 
+    process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED = 'on';
+    const webhookWhilePaused = await request(server, {
+      method: 'POST', path: '/api/commercial/webhooks/mock',
+      headers: { 'x-signature': signed.signature, 'x-request-id': signed.requestId },
+      body: {
+        dataId: 'evt-ok', eventId: 'evt-ok', paymentId: 'pay-ok-paused', sequence: 2,
+        externalReference: checkout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000,
+      },
+    });
+    assert.equal(webhookWhilePaused.json.duplicate, true);
+    delete process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED;
+
     const other = await readyAccount(server, 'fase3-b@example.test');
     const stolen = await request(server, {
       method: 'POST', path: `/api/commercial/drafts/${main.draft.json.public_id}/checkout`,
@@ -190,6 +235,24 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     assert.equal(stolen.status, 404);
     const foreign = await request(server, { path: '/api/commercial/me/finance', token: other.token });
     assert.equal(foreign.json.subscription, null);
+    process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED = 'on';
+    const pausedCheckout = await request(server, {
+      method: 'POST', path: `/api/commercial/drafts/${other.draft.json.public_id}/checkout`,
+      headers: other.headers, token: other.token, body: {},
+    });
+    assert.equal(pausedCheckout.status, 409);
+    assert.equal(pausedCheckout.json.error, 'contratacao_pausada');
+    delete process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED;
+    process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED = 'on';
+    process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST = 'fase3-piloto@example.test';
+    const outsideCheckout = await request(server, {
+      method: 'POST', path: `/api/commercial/drafts/${other.draft.json.public_id}/checkout`,
+      headers: other.headers, token: other.token, body: {},
+    });
+    assert.equal(outsideCheckout.status, 403);
+    assert.equal(outsideCheckout.json.error, 'email_fora_da_allowlist');
+    delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED;
+    delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST;
 
     const pendingUser = await readyAccount(server, 'fase3-c@example.test');
     const pendingCheckout = await request(server, {
@@ -308,6 +371,36 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     assert.equal(change.json.proportional, false);
     assert.equal(change.json.amount_cents, 15000);
     assert.equal(change.json.immediate, false);
+    const beforeCancel = await request(server, { path: '/api/commercial/me', token: renew.token });
+    assert.equal(beforeCancel.json.billing.pendingChange.status, 'pending');
+    assert.equal(beforeCancel.json.billing.pendingChange.amount_cents, 15000);
+    assert.deepEqual(beforeCancel.json.billing.pendingChange.requested_keys, ['cardapio']);
+    const foreignCancel = await request(server, {
+      method: 'POST', path: '/api/commercial/billing/changes/cancel', token: disputeUser.token,
+    });
+    assert.equal(foreignCancel.status, 404);
+    const canceled = await request(server, {
+      method: 'POST', path: '/api/commercial/billing/changes/cancel', token: renew.token,
+    });
+    assert.equal(canceled.status, 200);
+    assert.equal(canceled.json.status, 'canceled');
+    assert.equal(canceled.json.immediate, false);
+    assert.equal(canceled.json.subscriptionAmountCents, 60000);
+    const secondCancel = await request(server, {
+      method: 'POST', path: '/api/commercial/billing/changes/cancel', token: renew.token,
+    });
+    assert.equal(secondCancel.status, 404);
+    const kept = await pool.query(
+      `SELECT s.amount_cents, r.status
+         FROM meu_backup_db.commercial_subscriptions s
+         JOIN meu_backup_db.commercial_accounts a ON a.id = s.account_id
+         JOIN meu_backup_db.commercial_change_requests r ON r.subscription_id = s.id
+        WHERE a.email = 'fase3-e@example.test'`,
+    );
+    assert.equal(Number(kept.rows[0].amount_cents), 60000);
+    assert.equal(kept.rows[0].status, 'canceled');
+    const afterCancel = await request(server, { path: '/api/commercial/me', token: renew.token });
+    assert.equal(afterCancel.json.billing.pendingChange, null);
 
     const timeoutUser = await readyAccount(server, 'fase3-g@example.test');
     const timed = await request(server, {
@@ -416,5 +509,11 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+    if (pausedBefore === undefined) delete process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED;
+    else process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED = pausedBefore;
+    if (pilotFlagBefore === undefined) delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED;
+    else process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED = pilotFlagBefore;
+    if (pilotListBefore === undefined) delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST;
+    else process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST = pilotListBefore;
   }
 });
