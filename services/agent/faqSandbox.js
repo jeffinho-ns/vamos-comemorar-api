@@ -111,7 +111,7 @@ async function runFaqReadTest(pool, input = {}) {
   // Busca e escolha usam a pergunta crua: o prefixo de data/hora simulada não é assunto.
   const customerText = String(input.message || '').trim();
   const informational = isInformationalFaqTurn(customerText);
-  const temporal = resolveDateFromConversation(customerText, history);
+  const temporal = resolveDateFromConversation(customerText, history, { referenceDateIso: input.simulatedDate });
   if (temporal.reason === 'month_requires_day' && /\b(programa[cç][aã]o|atra[cç][aã]o|atra[cç][oõ]es|show|dj|m[uú]sica|banda)\b/i.test(customerText)) {
     return { reply: 'Qual dia desse mês você gostaria de consultar? Assim consigo verificar a programação da data certa.', sources: [], readFocus: false, informational: true, usedModel: false, verbatim: false };
   }
@@ -149,8 +149,9 @@ async function runFaqReadTest(pool, input = {}) {
     userText: customerText,
     extraTopics: focusTopic ? [focusTopic] : [],
     messageHistory: history,
+    referenceDateIso: input.simulatedDate,
   });
-  const dated = await loadFaqsMatchingDateMention(pool, establishmentId, customerText, history);
+  const dated = await loadFaqsMatchingDateMention(pool, establishmentId, customerText, history, { referenceDateIso: input.simulatedDate });
   // Only pin permanent/legacy cards here; dated cards must pass the date retrieval path.
   const focused = focusTopic ? (dated.find(entry => entry.topic === focusTopic) || await loadActiveFaqByTopic(pool, establishmentId, focusTopic, null)) : null;
   const entries = pinFocusedFaq([...dated, ...loaded.filter(entry => !dated.some(d => d.topic === entry.topic))], focused);
