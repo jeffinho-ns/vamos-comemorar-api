@@ -12,7 +12,7 @@ const { invalidateFaqCache } = require('../services/agent/faqPrefetchService');
 const { runFaqReadTest } = require('../services/agent/faqSandbox');
 
 const { normalizeValidity } = require('../services/agent/faqValidity');
-const VALIDITY_KEYS = ['validity_type','valid_from','valid_until','weekdays','priority'];
+const VALIDITY_KEYS = ['validity_type','valid_from','valid_until','weekdays','priority','start_time','end_time'];
 function hasValidity(body) { return VALIDITY_KEYS.some(k => Object.prototype.hasOwnProperty.call(body || {}, k)); }
 function validateValidity(body, existing = {}) {
   const merged = {};
@@ -230,8 +230,8 @@ module.exports = (pool) => {
         const result = await queryWithRlsContext(
           pool,
           rlsCtx,
-          validity ? `INSERT INTO establishment_faq (establishment_id, topic, answer, category, organization_id, is_active, validity_type, valid_from, valid_until, weekdays, priority, updated_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW()) RETURNING *` :
+          validity ? `INSERT INTO establishment_faq (establishment_id, topic, answer, category, organization_id, is_active, validity_type, valid_from, valid_until, weekdays, priority, start_time, end_time, updated_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW()) RETURNING *` :
           `INSERT INTO establishment_faq (establishment_id, topic, answer, category, is_active, organization_id, updated_at)
            VALUES ($1, $2, $3, $4, TRUE, $5, NOW())
            RETURNING *`,
@@ -311,7 +311,7 @@ module.exports = (pool) => {
         const result = await queryWithRlsContext(
           pool,
           rlsCtx,
-          validity ? `UPDATE establishment_faq SET topic=$1, answer=$2, category=$3, is_active=$4, organization_id=COALESCE(organization_id,$7), validity_type=$8, valid_from=$9, valid_until=$10, weekdays=$11, priority=$12, updated_at=NOW() WHERE id=$5 AND establishment_id=$6 RETURNING *` :
+          validity ? `UPDATE establishment_faq SET topic=$1, answer=$2, category=$3, is_active=$4, organization_id=COALESCE(organization_id,$7), validity_type=$8, valid_from=$9, valid_until=$10, weekdays=$11, priority=$12, start_time=$13, end_time=$14, updated_at=NOW() WHERE id=$5 AND establishment_id=$6 RETURNING *` :
           `UPDATE establishment_faq
               SET topic = $1,
                   answer = $2,
