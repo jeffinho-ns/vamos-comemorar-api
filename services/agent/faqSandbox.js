@@ -1,11 +1,13 @@
 'use strict';
 
+const { isFaqApplicable } = require('./faqValidity');
 const { isInformationalFaqTurn } = require('./faqTopicCanonical');
 const {
   detectRelevantFaqTopics,
   generateFaqGroundedReply,
   invalidateFaqCache,
   loadRelevantFaqsForEstablishment,
+  loadFaqsMatchingDateMention,
   selectDirectFaqEntries,
 } = require('./faqPrefetchService');
 const {
@@ -57,9 +59,9 @@ function summarizeFaqRead(entries, focusTopic) {
   };
 }
 
-async function loadActiveFaqByTopic(pool, establishmentId, topic) {
+async function loadActiveFaqByTopic(pool, establishmentId, topic, targetDate) {
   const result = await pool.query(
-    `SELECT topic, answer, updated_at
+    `SELECT *
        FROM establishment_faq
       WHERE establishment_id = $1
         AND topic = $2
@@ -69,7 +71,7 @@ async function loadActiveFaqByTopic(pool, establishmentId, topic) {
     [establishmentId, topic],
   );
   const row = result.rows[0];
-  if (!row?.answer) return null;
+  if (!row?.answer || !isFaqApplicable(row, targetDate)) return null;
   return {
     topic: String(row.topic),
     answer: String(row.answer).trim(),
@@ -142,8 +144,10 @@ async function runFaqReadTest(pool, input = {}) {
     userText: customerText,
     extraTopics: focusTopic ? [focusTopic] : [],
   });
-  const focused = focusTopic ? await loadActiveFaqByTopic(pool, establishmentId, focusTopic) : null;
-  const entries = pinFocusedFaq(loaded, focused);
+  const dated = await loadFaqsMatchingDateMention(pool, establishmentId, question, history);
+  // Only pin permanent/legacy cards here; dated cards must pass the date retrieval path.
+  const focused = focusTopic ? (dated.find(entry => entry.topic === focusTopic) || await loadActiveFaqByTopic(pool, establishmentId, focusTopic, null)) : null;
+  const entries = pinFocusedFaq([...dated, ...loaded.filter(entry => !dated.some(d => d.topic === entry.topic))], focused);
   const reading = summarizeFaqRead(entries, focusTopic);
   const grounded = focused ? [focused] : entries.filter((entry) => !entry.fallback);
 
