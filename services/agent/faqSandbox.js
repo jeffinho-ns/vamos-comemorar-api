@@ -1,5 +1,6 @@
 'use strict';
 
+const { resolveDateFromConversation } = require('../../nlp/dateResolver');
 const { isFaqApplicable } = require('./faqValidity');
 const { isInformationalFaqTurn } = require('./faqTopicCanonical');
 const {
@@ -110,6 +111,10 @@ async function runFaqReadTest(pool, input = {}) {
   // Busca e escolha usam a pergunta crua: o prefixo de data/hora simulada não é assunto.
   const customerText = String(input.message || '').trim();
   const informational = isInformationalFaqTurn(customerText);
+  const temporal = resolveDateFromConversation(customerText, history);
+  if (temporal.reason === 'month_requires_day' && /\b(programa[cç][aã]o|atra[cç][aã]o|atra[cç][oõ]es|show|dj|m[uú]sica|banda)\b/i.test(customerText)) {
+    return { reply: 'Qual dia desse mês você gostaria de consultar? Assim consigo verificar a programação da data certa.', sources: [], readFocus: false, informational: true, usedModel: false, verbatim: false };
+  }
 
   if (!focusTopic && looksLikeHousePhotoAsk(customerText)) {
     const houseAssets = await loadActiveAssets(pool, establishmentId, 'casa').catch(() => []);
@@ -143,8 +148,9 @@ async function runFaqReadTest(pool, input = {}) {
     funnelActive: true,
     userText: customerText,
     extraTopics: focusTopic ? [focusTopic] : [],
+    messageHistory: history,
   });
-  const dated = await loadFaqsMatchingDateMention(pool, establishmentId, question, history);
+  const dated = await loadFaqsMatchingDateMention(pool, establishmentId, customerText, history);
   // Only pin permanent/legacy cards here; dated cards must pass the date retrieval path.
   const focused = focusTopic ? (dated.find(entry => entry.topic === focusTopic) || await loadActiveFaqByTopic(pool, establishmentId, focusTopic, null)) : null;
   const entries = pinFocusedFaq([...dated, ...loaded.filter(entry => !dated.some(d => d.topic === entry.topic))], focused);
