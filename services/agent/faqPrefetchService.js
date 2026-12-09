@@ -801,6 +801,7 @@ function buildFaqKnowledgeBlock(entries = [], establishmentName = '') {
     '- [INFORMAÇÃO DE REFERÊNCIA]: material base para você consultar e responder APENAS o que o cliente perguntou e APENAS para o dia/contexto da conversa. NUNCA despeje todos os dias da semana nem copie notas internas (como "se perguntarem", "cite só", "diga só").',
     '- [ORIENTAÇÃO INTERNA]: instrução para você agir; execute só o próximo passo sem recitar a orientação.',
     'Não acrescente cover, preço, horário ou regra que não esteja na ficha. Não misture catálogo de outra casa.',
+    'Para o mesmo assunto, fichas administrativas vigentes prevalecem sobre exemplos, catálogos fixos e informações anteriores do histórico. Entre fichas igualmente relevantes, respeite a prioridade alta.',
     'Priorize o item cujo título mais corresponde à pergunta (acento/plural à parte).',
     'Não troque uma ficha específica por um tópico genérico parecido (ex.: "entrada com bebidas" não é tabela de cover).',
     'Se a base cobrir o assunto, nunca diga que não encontrou nem que vai confirmar com a equipe.',
@@ -819,7 +820,7 @@ function buildFaqKnowledgeBlock(entries = [], establishmentName = '') {
         analysis.role === 'instruction'
           ? String(entry.answer || '').trim()
           : stripInlineCoaching(entry.answer);
-      return `### ${entry.topic} [${tag}]\n${cleanAnswer}`;
+      return `### ${entry.topic} [${tag}]${entry.priority === 1 ? ' [PRIORIDADE ALTA]' : ''}\n${cleanAnswer}`;
     })
     .join('\n\n');
   return `${header}\n\n${body}`;
@@ -858,7 +859,7 @@ REGRAS FAQ:
 - Se o corpo for resposta pronta, entregue os fatos sem alterar preço, horário, link ou regra.
 - Se o corpo for orientação (pergunte, ofereça, não envie, só depois), execute o próximo passo. Não copie a orientação para o cliente.
 - Não complete com cover, preço, dia da semana ou regra que não esteja nessa ficha.
-- Se um título corresponder à pergunta, obedeça esse item.
+- Se um título corresponder à pergunta, obedeça esse item. Entre fichas igualmente relevantes, respeite a prioridade alta e não use exemplos antigos para contradizer a ficha administrativa.
 - Se a base cobrir o assunto, nunca diga que não encontrou. Se faltar info: "vou confirmar com a equipe e te respondo já".
 - Responda a PERGUNTA ATUAL em uma ou duas frases. O histórico recente é só contexto.
 ${bulletRule}
