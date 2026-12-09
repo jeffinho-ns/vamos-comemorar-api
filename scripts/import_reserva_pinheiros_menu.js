@@ -30,10 +30,12 @@ async function main() {
     const {rows: target} = await db.query("SELECT e.organization_id FROM establishments e JOIN places p ON p.id=e.legacy_place_id JOIN bars b ON b.id=e.legacy_bar_id WHERE p.slug=$1 AND p.id=$2 AND b.id=$3", ['reserva-pinheiros',21,18]);
     if (target.length !== 1 || !target[0].organization_id) throw Error('Identidade do estabelecimento não confirmada');
     const org = target[0].organization_id;
-    if (apply) await db.query('LOCK TABLE menu_categories, menu_items IN SHARE ROW EXCLUSIVE MODE');
-    const {rows: cats} = await db.query('SELECT * FROM menu_categories WHERE barid=18');
-    const {rows: items} = await db.query('SELECT * FROM menu_items WHERE barid=18');
-    if ([...cats,...items].some(x=>String(x.organization_id)!==String(org))) throw Error('Organização inconsistente; corrigir antes de importar');
+    if (apply) await db.query('LOCK TABLE meu_backup_db.menu_categories, meu_backup_db.menu_items IN SHARE ROW EXCLUSIVE MODE');
+    const {rows: cats} = await db.query('SELECT * FROM meu_backup_db.menu_categories WHERE barid=18');
+    const {rows: items} = await db.query('SELECT * FROM meu_backup_db.menu_items WHERE barid=18');
+    if (String(org) !== '1') throw Error('Organização inesperada');
+    const inconsistent = items.filter(x=>String(x.organization_id)!==String(org));
+    if (inconsistent.length) { console.table(inconsistent.map(x=>({id:x.id,name:x.name,organization_id:x.organization_id}))); throw Error('Produtos com organização inconsistente'); }
     const report = {existing:[], missing:[], review:[], zero:[]};
     for (const x of source) {
       if (!x.price) { report.zero.push(x); continue; }
@@ -56,11 +58,11 @@ async function main() {
         let cat=cats.find(c=>norm(c.name)===norm(x.category));
         if(!cat){
           const order=Math.max(0,...cats.map(c=>Number(c.order)||0))+1;
-          cat=(await db.query('INSERT INTO menu_categories (barid,name,"order",organization_id) VALUES (18,$1,$2,$3) RETURNING *',[x.category,order,org])).rows[0];
+          cat=(await db.query('INSERT INTO meu_backup_db.menu_categories (barid,name,"order") VALUES (18,$1,$2) RETURNING *',[x.category,order])).rows[0];
           cats.push(cat);
         }
         const order=Math.max(0,...items.filter(i=>String(i.categoryid)===String(cat.id)).map(i=>Number(i.order)||0))+1;
-        const inserted=(await db.query('INSERT INTO menu_items (name,description,price,imageurl,categoryid,barid,subcategory,"order",organization_id,visible) VALUES ($1,$2,$3,NULL,$4,18,$5,$6,$7,TRUE) RETURNING *',[x.name,x.description,x.price,cat.id,x.subcategory||null,order,org])).rows[0];
+        const inserted=(await db.query('INSERT INTO meu_backup_db.menu_items (name,description,price,imageurl,categoryid,barid,subcategory,"order",organization_id,visible,featured) VALUES ($1,$2,$3,NULL,$4,18,$5,$6,$7,TRUE,FALSE) RETURNING *',[x.name,x.description,x.price,cat.id,x.subcategory||null,order,org])).rows[0];
         items.push(inserted);
       }
       await db.query('COMMIT');
