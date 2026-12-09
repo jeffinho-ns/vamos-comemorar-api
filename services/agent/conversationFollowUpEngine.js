@@ -104,7 +104,7 @@ function shouldSkipConversationFollowUp({ messages = [], workingState = {} } = {
   const user = String(messages.find((row) => row?.direction === 'inbound')?.body || '')
     .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (Number(workingState.establishment_id) === 8 &&
-      (/\b(?:aguardo|estou esperando|to esperando)\b.{0,80}\b(?:confirmacao|confirmar|programacao|retorno)\b/.test(user) ||
+      (latest?.intent === 'PROGRAM_CONFIRMATION_PENDING' || /\b(?:aguardo|estou esperando|to esperando)\b.{0,80}\b(?:confirmacao|confirmar|programacao|retorno)\b/.test(user) ||
        /\b(?:vou|preciso|deixa eu|ainda preciso)\b.{0,60}\bconfirmar\b.{0,60}\b(?:equipe|programacao)\b/.test(reply) ||
        /\b(?:programacao|confirmacao)\b.{0,80}\b(?:sem confirmacao|nao confirmada|precisa vir do atendimento)\b/.test(reply))) return true;
   if (reservationAlreadyCreated(workingState)) return true;
