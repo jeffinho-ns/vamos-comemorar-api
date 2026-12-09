@@ -264,18 +264,22 @@ async function loadFaqsMatchingDateMention(
 
   const parsed = resolveDateFromConversation(String(userText || ''), messageHistory);
   const patterns = parsed?.ok && parsed.iso ? buildDateSearchPatterns(parsed.iso) : [];
+  const timeMatch = String(userText || '').match(/\b(?:[01]?\d|2[0-3])(?::[0-5]\d\s*h?|h(?:[0-5]\d)?)(?!\w)/i);
+  const timeParts = timeMatch?.[0].match(/^(\d{1,2})(?:[:h](\d{2}))?/i);
+  const targetTime = timeParts ? timeParts[1].padStart(2,'0') + ':' + (timeParts[2] || '00') : null;
   const entries = [];
   const seenTopics = new Set();
 
   const pushRow = (row) => {
     const topic = String(row.topic || '').trim();
     const answer = String(row.answer || '').trim();
-    if (!topic || !answer || seenTopics.has(topic) || !isFaqApplicable(row, parsed?.ok ? parsed.iso : null)) return;
+    if (!topic || !answer || seenTopics.has(topic) || !isFaqApplicable(row, parsed?.ok ? parsed.iso : null, targetTime)) return;
     seenTopics.add(topic);
     entries.push({
       topic,
       answer,
       updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : 0,
+      priority: row.priority || 0,
     });
   };
 
@@ -286,7 +290,7 @@ async function loadFaqsMatchingDateMention(
         [establishment]
       );
       for (const row of (result.rows || []).sort((a,b) => (b.priority || 0) - (a.priority || 0))) {
-        if (row.validity_type && !['legacy','permanent'].includes(row.validity_type) &&
+        if (((row.validity_type && !['legacy','permanent'].includes(row.validity_type)) || row.start_time) &&
             (looksLikeEventProgramQuestion(userText) ? row.category === 'evento' : patterns.some(p => String(row.topic+' '+row.answer).includes(p)))) pushRow(row);
       }
     } catch (error) {
