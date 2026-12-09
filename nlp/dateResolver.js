@@ -89,7 +89,7 @@ function nextOccurrenceOfWeekday(parts, weekday, options = {}) {
   return toIsoDate(target.year, target.month, target.day);
 }
 
-function parseNumericDate(text) {
+function parseNumericDate(text, today = getZonedParts()) {
   const match = String(text || '').match(/\b(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?\b/);
   if (!match) return null;
   const day = Number(match[1]);
@@ -98,7 +98,6 @@ function parseNumericDate(text) {
   if (!Number.isFinite(day) || !Number.isFinite(month) || day < 1 || day > 31 || month < 1 || month > 12) {
     return null;
   }
-  const today = getZonedParts();
   if (!year) {
     year = today.year;
     const candidate = toIsoDate(year, month, day);
@@ -153,7 +152,9 @@ function resolveDateFromText(text, options = {}) {
     return { ok: false, confidence: 'none', reason: 'empty_text' };
   }
 
-  const today = getZonedParts();
+  const ref = String(options.referenceDateIso || '');
+  const reference = /^\d{4}-\d{2}-\d{2}$/.test(ref) ? new Date(ref+'T12:00:00Z') : null;
+  const today = reference && Number.isFinite(reference.getTime()) && reference.toISOString().slice(0,10) === ref ? getZonedParts(reference) : getZonedParts();
   const todayIso = toIsoDate(today.year, today.month, today.day);
 
   if (/\bhoje\b/.test(normalized) || /\bhj\b/.test(normalized)) {
@@ -170,7 +171,7 @@ function resolveDateFromText(text, options = {}) {
     };
   }
 
-  const numeric = parseNumericDate(normalized);
+  const numeric = parseNumericDate(normalized, today);
   if (numeric) {
     return { ok: true, ...numeric };
   }
@@ -273,15 +274,15 @@ function formatReservationDateLabels(iso) {
   };
 }
 
-function resolveDateFromConversation(userText, messageHistory = []) {
-  const direct = resolveDateFromText(userText);
+function resolveDateFromConversation(userText, messageHistory = [], options = {}) {
+  const direct = resolveDateFromText(userText, options);
   if (direct.ok || direct.reason === 'month_requires_day') return direct;
 
   const history = Array.isArray(messageHistory) ? messageHistory : [];
   for (let index = history.length - 1; index >= 0; index -= 1) {
     const item = history[index];
     if (item?.role !== 'user') continue;
-    const parsed = resolveDateFromText(item.content);
+    const parsed = resolveDateFromText(item.content, options);
     if (parsed.ok) return parsed;
   }
   return { ok: false, confidence: 'none', reason: 'unparsed' };
