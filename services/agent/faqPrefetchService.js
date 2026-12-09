@@ -206,6 +206,7 @@ async function loadAllActiveFaqsFromDb(pool, establishmentId) {
       topic,
       answer,
       updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : 0,
+      priority: row.priority || 0,
     });
   }
   return entries;
@@ -657,15 +658,16 @@ async function loadRelevantFaqsForEstablishment(
   pool,
   establishmentId,
   topicHints = [],
-  { maxChars = FAQ_MAX_CHARS_PER_TURN, funnelActive = false, userText = '', extraTopics = [] } = {}
+  { maxChars = FAQ_MAX_CHARS_PER_TURN, funnelActive = false, userText = '', extraTopics = [], messageHistory = [] } = {}
 ) {
   const establishment = Number(establishmentId);
   if (!Number.isFinite(establishment) || establishment <= 0 || !pool) return [];
 
   const userQuestion = String(userText || '').trim();
+  const datedEntries = userQuestion ? await loadFaqsMatchingDateMention(pool, establishment, userQuestion, messageHistory) : [];
   if (userQuestion) {
     const catalog = await loadActiveFaqCatalog(pool, establishment);
-    const exactMatches = findExactTitleMatches(catalog, userQuestion);
+    const exactMatches = findExactTitleMatches([...datedEntries, ...catalog.filter(e => !datedEntries.some(d => d.topic === e.topic))], userQuestion);
     if (exactMatches.length) {
       return filterFaqsForCustomerPrompt(exactMatches);
     }
@@ -697,6 +699,7 @@ async function loadRelevantFaqsForEstablishment(
     byTopic.set(entry.topic, entry);
   };
 
+  for (const entry of datedEntries) pushEntry(entry);
   const STRONG_MATCH = 70;
   const bestScore = scoredMatches[0]?.score || 0;
   if (bestScore >= STRONG_MATCH) {
@@ -747,6 +750,7 @@ async function loadRelevantFaqsForEstablishment(
   const rankOf = (topic) =>
     Math.max(scoreByTopic.get(topic) || 0, canonicalTopics.has(topic) ? DETECTED_TOPIC_RANK : 0);
   entries.sort((a, b) => {
+    if ((a.priority || 0) !== (b.priority || 0)) return (b.priority || 0) - (a.priority || 0);
     const sa = rankOf(a.topic);
     const sb = rankOf(b.topic);
     if (sa !== sb) return sb - sa;
