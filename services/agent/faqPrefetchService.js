@@ -93,6 +93,7 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
         topic: row.topic,
         answer: String(row.answer).trim(),
         updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : 0,
+        priority: row.priority || 0,
       };
     }
   }
@@ -111,11 +112,12 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
     const row = result.rows[0];
     if (!row?.answer || !isFaqApplicable(row, null)) continue;
     const updatedAt = row.updated_at ? new Date(row.updated_at).getTime() : 0;
-    if (!best || updatedAt > best.updatedAt) {
+    if (!best || (row.priority || 0) > (best.priority || 0) || ((row.priority || 0) === (best.priority || 0) && updatedAt > best.updatedAt)) {
       best = {
         topic: row.topic,
         answer: String(row.answer).trim(),
         updatedAt,
+        priority: row.priority || 0,
       };
     }
   }
@@ -209,7 +211,7 @@ async function loadAllActiveFaqsFromDb(pool, establishmentId) {
       priority: row.priority || 0,
     });
   }
-  return entries;
+  return entries.sort((a,b) => (b.priority || 0) - (a.priority || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
 async function loadActiveFaqCatalog(pool, establishmentId) {
@@ -674,7 +676,7 @@ async function loadRelevantFaqsForEstablishment(
     const catalog = await loadActiveFaqCatalog(pool, establishment);
     const exactMatches = findExactTitleMatches([...datedEntries, ...catalog.filter(e => !datedEntries.some(d => d.topic === e.topic))], userQuestion);
     if (exactMatches.length) {
-      return filterFaqsForCustomerPrompt(exactMatches);
+      return filterFaqsForCustomerPrompt(exactMatches.sort((a,b) => (b.priority || 0) - (a.priority || 0) || (b.updatedAt || 0) - (a.updatedAt || 0)));
     }
   }
 
