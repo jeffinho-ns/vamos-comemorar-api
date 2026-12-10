@@ -42,9 +42,9 @@ function formatSandboxTime(value) {
 function buildSandboxQuestion(message, simulatedDate, simulatedTime) {
   const question = String(message || '').trim();
   if (!question) return '';
-  const dateLabel = formatSandboxDate(simulatedDate);
-  const timeLabel = formatSandboxTime(simulatedTime) || (dateLabel ? '12:00' : '');
-  if (!dateLabel && !formatSandboxTime(simulatedTime)) return question;
+  const now = new Date();
+  const dateLabel = formatSandboxDate(simulatedDate) || new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' }).format(now);
+  const timeLabel = formatSandboxTime(simulatedTime) || (formatSandboxDate(simulatedDate) ? '12:00' : new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now));
   if (dateLabel && timeLabel) return `Hoje é ${dateLabel}, agora são ${timeLabel}. ${question}`;
   return `Agora são ${timeLabel}. ${question}`;
 }
