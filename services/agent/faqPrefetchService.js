@@ -552,11 +552,22 @@ function findExactTitleMatches(catalog, queryText) {
   });
 }
 
+// Expansão conservadora de intenção: recupera a política, sem inferir autorização.
+function minorAdmissionMatch(topic, query) {
+  const policy = /\b(?:menor(?:es)?|crianca(?:s)?|adolescente(?:s)?|idade minima)\b/.test(topic);
+  const age = /\b(?:[0-9]|1[0-7])\s+anos?\b/.test(query);
+  const admission = /\b(?:entrar|entrada|acessar|frequentar|ir|levar|acompanhad[oa]s?|responsavel|autorizacao|documentos?)\b/.test(query);
+  const minor = /\b(?:menor(?:es)?|crianca(?:s)?|adolescente(?:s)?)\b/.test(query);
+  return policy && admission && (age || minor);
+}
+
 function scoreFaqAgainstText(entry, queryText) {
   const query = normalizeFaqNeedle(queryText);
   const topic = normalizeFaqNeedle(entry?.topic);
   const answer = normalizeFaqNeedle(entry?.answer);
   if (!query || !topic) return 0;
+  // A pontuação 50 recupera a ficha, mas não força resposta literal (limiar 55).
+  if (minorAdmissionMatch(topic, query)) return 50;
 
   const subject = extractAboutSubjectNeedle(queryText);
   const titleScore = Math.max(scoreTitleOverlap(topic, query), scoreTitleOverlap(topic, subject));
