@@ -119,7 +119,7 @@ async function generateInstructionReply({
         {
           model: modelName,
           messages: [
-            { role: 'system', content: systemPrompt },
+            { role: 'system', content: systemPrompt + '\nUse somente fatos explicitamente confirmados nas fichas. Não invente documentos, autorizações ou exigências; informe o que falta confirmar sem prometer contato. Não cumprimente novamente se já houver resposta do Host no histórico. Se cumprimentar no primeiro turno, use o horário informado pelo sistema ou omita a saudação.' },
             { role: 'user', content: userMessage },
           ],
         },
