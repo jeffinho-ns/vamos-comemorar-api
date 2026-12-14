@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS bars (
   id BIGSERIAL PRIMARY KEY,
   slug VARCHAR(120),
   name VARCHAR(255) NOT NULL,
+  description TEXT,
   logourl VARCHAR(500),
   coverimageurl VARCHAR(500),
   coverimages TEXT,
