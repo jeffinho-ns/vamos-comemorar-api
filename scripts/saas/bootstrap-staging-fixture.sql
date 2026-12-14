@@ -192,13 +192,13 @@ SELECT 'staging-menu-only', 'Staging Menu Only', 'https://example.invalid/menu.p
        'Rua de Teste, 300', 'Dados sintéticos', '[]'::jsonb
 WHERE NOT EXISTS (SELECT 1 FROM bars WHERE slug = 'staging-menu-only');
 
-INSERT INTO restaurant_reservations (establishment_id, guest_name)
+INSERT INTO restaurant_reservations (establishment_id, client_name)
 SELECT p.id, 'Convidado QA'
 FROM places p
 WHERE p.slug = 'staging-house-alpha'
   AND NOT EXISTS (
     SELECT 1 FROM restaurant_reservations r
-    WHERE r.establishment_id = p.id AND r.guest_name = 'Convidado QA'
+    WHERE r.establishment_id = p.id AND r.client_name = 'Convidado QA'
   );
 
 INSERT INTO menu_items (barid, name, price)
