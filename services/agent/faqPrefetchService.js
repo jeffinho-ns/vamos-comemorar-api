@@ -1,3 +1,4 @@
+const { isFaqApplicable } = require('./faqValidity');
 const OpenAI = require('openai');
 const { buildFaqTopicCandidates, getDefaultFaqAnswer } = require('./agentTools');
 const {
@@ -78,7 +79,7 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
   const exactTopic = normalizeTopicKey(topicHint);
   if (exactTopic && !candidates.includes(exactTopic)) {
     const exact = await pool.query(
-      `SELECT topic, answer, updated_at
+      `SELECT *
          FROM establishment_faq
         WHERE establishment_id = $1
           AND topic = $2
@@ -87,11 +88,12 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
       [establishmentId, exactTopic]
     );
     const row = exact.rows[0];
-    if (row?.answer) {
+    if (row?.answer && isFaqApplicable(row, null)) {
       return {
         topic: row.topic,
         answer: String(row.answer).trim(),
         updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : 0,
+        priority: row.priority || 0,
       };
     }
   }
@@ -99,7 +101,7 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
   let best = null;
   for (const candidate of candidates) {
     const result = await pool.query(
-      `SELECT topic, answer, updated_at
+      `SELECT *
          FROM establishment_faq
         WHERE establishment_id = $1
           AND topic = $2
@@ -108,13 +110,14 @@ async function fetchFaqAnswerForTopicFromDb(pool, establishmentId, topicHint) {
       [establishmentId, candidate]
     );
     const row = result.rows[0];
-    if (!row?.answer) continue;
+    if (!row?.answer || !isFaqApplicable(row, null)) continue;
     const updatedAt = row.updated_at ? new Date(row.updated_at).getTime() : 0;
-    if (!best || updatedAt > best.updatedAt) {
+    if (!best || (row.priority || 0) > (best.priority || 0) || ((row.priority || 0) === (best.priority || 0) && updatedAt > best.updatedAt)) {
       best = {
         topic: row.topic,
         answer: String(row.answer).trim(),
         updatedAt,
+        priority: row.priority || 0,
       };
     }
   }
@@ -182,7 +185,7 @@ async function loadAllActiveFaqsFromDb(pool, establishmentId) {
   let rows = [];
   try {
     const result = await pool.query(
-      `SELECT topic, answer, updated_at
+      `SELECT *
          FROM establishment_faq
         WHERE establishment_id = $1
           AND is_active = TRUE
@@ -200,14 +203,15 @@ async function loadAllActiveFaqsFromDb(pool, establishmentId) {
   for (const row of rows) {
     const topic = String(row.topic || '').trim();
     const answer = String(row.answer || '').trim();
-    if (!topic || !answer) continue;
+    if (!topic || !answer || !isFaqApplicable(row, null)) continue;
     entries.push({
       topic,
       answer,
       updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : 0,
+      priority: row.priority || 0,
     });
   }
-  return entries;
+  return entries.sort((a,b) => (b.priority || 0) - (a.priority || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
 async function loadActiveFaqCatalog(pool, establishmentId) {
@@ -255,34 +259,54 @@ async function loadFaqsMatchingDateMention(
   pool,
   establishmentId,
   userText,
-  messageHistory = []
+  messageHistory = [],
+  temporalOptions = {}
 ) {
   const establishment = Number(establishmentId);
   if (!Number.isFinite(establishment) || establishment <= 0 || !pool) return [];
 
-  const parsed = resolveDateFromConversation(String(userText || ''), messageHistory);
+  const parsed = resolveDateFromConversation(String(userText || ''), messageHistory, temporalOptions);
   const patterns = parsed?.ok && parsed.iso ? buildDateSearchPatterns(parsed.iso) : [];
+  const timeMatch = String(userText || '').match(/\b(?:[01]?\d|2[0-3])(?::[0-5]\d\s*h?|h(?:[0-5]\d)?)(?!\w)/i);
+  const timeParts = timeMatch?.[0].match(/^(\d{1,2})(?:[:h](\d{2}))?/i);
+  const targetTime = timeParts ? timeParts[1].padStart(2,'0') + ':' + (timeParts[2] || '00') : null;
   const entries = [];
   const seenTopics = new Set();
 
   const pushRow = (row) => {
     const topic = String(row.topic || '').trim();
     const answer = String(row.answer || '').trim();
-    if (!topic || !answer || seenTopics.has(topic)) return;
+    if (!topic || !answer || seenTopics.has(topic) || !isFaqApplicable(row, parsed?.ok ? parsed.iso : null, targetTime)) return;
     seenTopics.add(topic);
     entries.push({
       topic,
       answer,
       updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : 0,
+      priority: row.priority || 0,
     });
   };
+
+  if (parsed?.ok && parsed.iso) {
+    try {
+      const result = await pool.query(
+        `SELECT * FROM establishment_faq WHERE establishment_id = $1 AND is_active = TRUE ORDER BY updated_at DESC NULLS LAST`,
+        [establishment]
+      );
+      for (const row of (result.rows || []).sort((a,b) => (b.priority || 0) - (a.priority || 0))) {
+        if (((row.validity_type && !['legacy','permanent'].includes(row.validity_type)) || row.start_time) &&
+            (looksLikeEventProgramQuestion(userText) ? row.category === 'evento' : patterns.some(p => String(row.topic+' '+row.answer).includes(p)))) pushRow(row);
+      }
+    } catch (error) {
+      console.warn('[faqPrefetchService] falha busca vigência:', error.message);
+    }
+  }
 
   if (patterns.length) {
     const orClauses = patterns.map((_, i) => `(topic ILIKE $${i + 2} OR answer ILIKE $${i + 2})`);
     const params = [establishment, ...patterns.map((p) => `%${p}%`)];
     try {
       const result = await pool.query(
-        `SELECT topic, answer, updated_at
+        `SELECT *
            FROM establishment_faq
           WHERE establishment_id = $1
             AND is_active = TRUE
@@ -300,7 +324,7 @@ async function loadFaqsMatchingDateMention(
   if (looksLikeEventProgramQuestion(userText)) {
     try {
       const eventResult = await pool.query(
-        `SELECT topic, answer, updated_at
+        `SELECT *
            FROM establishment_faq
           WHERE establishment_id = $1
             AND is_active = TRUE
@@ -323,7 +347,7 @@ async function loadFaqsMatchingDateMention(
   if (/\b(vespera|pre[- ]?feriado|feriado)\b/.test(normalized)) {
     try {
       const holidayResult = await pool.query(
-        `SELECT topic, answer, updated_at
+        `SELECT *
            FROM establishment_faq
           WHERE establishment_id = $1
             AND is_active = TRUE
@@ -528,11 +552,22 @@ function findExactTitleMatches(catalog, queryText) {
   });
 }
 
+// Expansão conservadora de intenção: recupera a política, sem inferir autorização.
+function minorAdmissionMatch(topic, query) {
+  const policy = /\b(?:menor(?:es)?|crianca(?:s)?|adolescente(?:s)?|idade minima)\b/.test(topic);
+  const age = /\b(?:[0-9]|1[0-7])\s+anos?\b/.test(query);
+  const admission = /\b(?:entrar|entrada|acessar|frequentar|ir|levar|acompanhad[oa]s?|responsavel|autorizacao|documentos?)\b/.test(query);
+  const minor = /\b(?:menor(?:es)?|crianca(?:s)?|adolescente(?:s)?)\b/.test(query);
+  return policy && admission && (age || minor);
+}
+
 function scoreFaqAgainstText(entry, queryText) {
   const query = normalizeFaqNeedle(queryText);
   const topic = normalizeFaqNeedle(entry?.topic);
   const answer = normalizeFaqNeedle(entry?.answer);
   if (!query || !topic) return 0;
+  // A pontuação 50 recupera a ficha, mas não força resposta literal (limiar 55).
+  if (minorAdmissionMatch(topic, query)) return 50;
 
   const subject = extractAboutSubjectNeedle(queryText);
   const titleScore = Math.max(scoreTitleOverlap(topic, query), scoreTitleOverlap(topic, subject));
@@ -641,17 +676,18 @@ async function loadRelevantFaqsForEstablishment(
   pool,
   establishmentId,
   topicHints = [],
-  { maxChars = FAQ_MAX_CHARS_PER_TURN, funnelActive = false, userText = '', extraTopics = [] } = {}
+  { maxChars = FAQ_MAX_CHARS_PER_TURN, funnelActive = false, userText = '', extraTopics = [], messageHistory = [], referenceDateIso } = {}
 ) {
   const establishment = Number(establishmentId);
   if (!Number.isFinite(establishment) || establishment <= 0 || !pool) return [];
 
   const userQuestion = String(userText || '').trim();
+  const datedEntries = userQuestion ? await loadFaqsMatchingDateMention(pool, establishment, userQuestion, messageHistory, { referenceDateIso }) : [];
   if (userQuestion) {
     const catalog = await loadActiveFaqCatalog(pool, establishment);
-    const exactMatches = findExactTitleMatches(catalog, userQuestion);
+    const exactMatches = findExactTitleMatches([...datedEntries, ...catalog.filter(e => !datedEntries.some(d => d.topic === e.topic))], userQuestion);
     if (exactMatches.length) {
-      return filterFaqsForCustomerPrompt(exactMatches);
+      return filterFaqsForCustomerPrompt(exactMatches.sort((a,b) => (b.priority || 0) - (a.priority || 0) || (b.updatedAt || 0) - (a.updatedAt || 0)));
     }
   }
 
@@ -681,6 +717,7 @@ async function loadRelevantFaqsForEstablishment(
     byTopic.set(entry.topic, entry);
   };
 
+  for (const entry of datedEntries) pushEntry(entry);
   const STRONG_MATCH = 70;
   const bestScore = scoredMatches[0]?.score || 0;
   if (bestScore >= STRONG_MATCH) {
@@ -731,6 +768,7 @@ async function loadRelevantFaqsForEstablishment(
   const rankOf = (topic) =>
     Math.max(scoreByTopic.get(topic) || 0, canonicalTopics.has(topic) ? DETECTED_TOPIC_RANK : 0);
   entries.sort((a, b) => {
+    if ((a.priority || 0) !== (b.priority || 0)) return (b.priority || 0) - (a.priority || 0);
     const sa = rankOf(a.topic);
     const sb = rankOf(b.topic);
     if (sa !== sb) return sb - sa;
@@ -776,6 +814,7 @@ function buildFaqKnowledgeBlock(entries = [], establishmentName = '') {
     '- [INFORMAÇÃO DE REFERÊNCIA]: material base para você consultar e responder APENAS o que o cliente perguntou e APENAS para o dia/contexto da conversa. NUNCA despeje todos os dias da semana nem copie notas internas (como "se perguntarem", "cite só", "diga só").',
     '- [ORIENTAÇÃO INTERNA]: instrução para você agir; execute só o próximo passo sem recitar a orientação.',
     'Não acrescente cover, preço, horário ou regra que não esteja na ficha. Não misture catálogo de outra casa.',
+    'Para o mesmo assunto, fichas administrativas vigentes prevalecem sobre exemplos, catálogos fixos e informações anteriores do histórico. Entre fichas igualmente relevantes, respeite a prioridade alta.',
     'Priorize o item cujo título mais corresponde à pergunta (acento/plural à parte).',
     'Não troque uma ficha específica por um tópico genérico parecido (ex.: "entrada com bebidas" não é tabela de cover).',
     'Se a base cobrir o assunto, nunca diga que não encontrou nem que vai confirmar com a equipe.',
@@ -794,7 +833,7 @@ function buildFaqKnowledgeBlock(entries = [], establishmentName = '') {
         analysis.role === 'instruction'
           ? String(entry.answer || '').trim()
           : stripInlineCoaching(entry.answer);
-      return `### ${entry.topic} [${tag}]\n${cleanAnswer}`;
+      return `### ${entry.topic} [${tag}]${entry.priority === 1 ? ' [PRIORIDADE ALTA]' : ''}\n${cleanAnswer}`;
     })
     .join('\n\n');
   return `${header}\n\n${body}`;
@@ -833,7 +872,7 @@ REGRAS FAQ:
 - Se o corpo for resposta pronta, entregue os fatos sem alterar preço, horário, link ou regra.
 - Se o corpo for orientação (pergunte, ofereça, não envie, só depois), execute o próximo passo. Não copie a orientação para o cliente.
 - Não complete com cover, preço, dia da semana ou regra que não esteja nessa ficha.
-- Se um título corresponder à pergunta, obedeça esse item.
+- Se um título corresponder à pergunta, obedeça esse item. Entre fichas igualmente relevantes, respeite a prioridade alta e não use exemplos antigos para contradizer a ficha administrativa.
 - Se a base cobrir o assunto, nunca diga que não encontrou. Se faltar info: "vou confirmar com a equipe e te respondo já".
 - Responda a PERGUNTA ATUAL em uma ou duas frases. O histórico recente é só contexto.
 ${bulletRule}
@@ -905,7 +944,7 @@ async function generateFaqGroundedReply({
             establishmentName,
             eventProgramOnly,
             settings,
-          }),
+          }) + '\nUse apenas fatos explícitos nas fichas. Não invente documentos, autorizações ou exigências. Informe lacunas sem prometer contato. Não repita saudações durante a conversa.',
         },
       {
         role: 'user',
@@ -932,7 +971,12 @@ async function generateFaqGroundedReply({
 
   const reply = String(completion?.choices?.[0]?.message?.content || '').trim();
   if (!reply) throw new Error('Resposta FAQ vazia.');
-  return reply;
+  const continued = messageHistory.some(m => m.role === 'assistant');
+  const greeting = /^(?:bom dia|boa tarde|boa noite)[!,.\s]+/i;
+  const simulated = /^Hoje é \d{2}\/\d{2}\/\d{4}, agora são (\d{2}):\d{2}\./.exec(question);
+  const hour = simulated ? Number(simulated[1]) : Number(new Intl.DateTimeFormat('en-GB', {timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
+  const correct = hour >= 5 && hour < 12 ? 'Bom dia' : hour >= 12 && hour < 18 ? 'Boa tarde' : 'Boa noite';
+  return reply.replace(greeting, continued ? '' : correct + '! ').trim();
 }
 
 function resolveFaqTopicsForTurn(userText, messageHistory = []) {

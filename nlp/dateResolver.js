@@ -89,7 +89,7 @@ function nextOccurrenceOfWeekday(parts, weekday, options = {}) {
   return toIsoDate(target.year, target.month, target.day);
 }
 
-function parseNumericDate(text) {
+function parseNumericDate(text, today = getZonedParts()) {
   const match = String(text || '').match(/\b(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?\b/);
   if (!match) return null;
   const day = Number(match[1]);
@@ -98,7 +98,6 @@ function parseNumericDate(text) {
   if (!Number.isFinite(day) || !Number.isFinite(month) || day < 1 || day > 31 || month < 1 || month > 12) {
     return null;
   }
-  const today = getZonedParts();
   if (!year) {
     year = today.year;
     const candidate = toIsoDate(year, month, day);
@@ -153,7 +152,9 @@ function resolveDateFromText(text, options = {}) {
     return { ok: false, confidence: 'none', reason: 'empty_text' };
   }
 
-  const today = getZonedParts();
+  const ref = String(options.referenceDateIso || '');
+  const reference = /^\d{4}-\d{2}-\d{2}$/.test(ref) ? new Date(ref+'T12:00:00Z') : null;
+  const today = reference && Number.isFinite(reference.getTime()) && reference.toISOString().slice(0,10) === ref ? getZonedParts(reference) : getZonedParts();
   const todayIso = toIsoDate(today.year, today.month, today.day);
 
   if (/\bhoje\b/.test(normalized) || /\bhj\b/.test(normalized)) {
@@ -170,9 +171,24 @@ function resolveDateFromText(text, options = {}) {
     };
   }
 
-  const numeric = parseNumericDate(normalized);
+  const numeric = parseNumericDate(normalized, today);
   if (numeric) {
     return { ok: true, ...numeric };
+  }
+
+  // A named month must never fall through to a relative weekday in another month.
+  const months = ['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  const named = normalized.match(/\b(?:em|de|para|no mes de)\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+(?:de\s+)?(20\d{2}))?\b/);
+  if (named) {
+    const month = months.indexOf(named[1])+1;
+    const year = named[2] ? Number(named[2]) : today.year + (month < today.month ? 1 : 0);
+    const explicitDay = normalized.match(/\b(?:dia\s+)?(\d{1,2})\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/);
+    if (explicitDay) {
+      const day = Number(explicitDay[1]);
+      const dt = new Date(Date.UTC(year,month-1,day));
+      if (day > 0 && dt.getUTCMonth() === month-1) return {ok:true,iso:toIsoDate(year,month,day),confidence:'high',source:'named_month_date'};
+    }
+    return {ok:false,confidence:'low',reason:'month_requires_day',month,year,needsConfirmation:true};
   }
 
   const dayOnly = normalized.match(/\bdia\s+(\d{1,2})\b/);
@@ -258,15 +274,15 @@ function formatReservationDateLabels(iso) {
   };
 }
 
-function resolveDateFromConversation(userText, messageHistory = []) {
-  const direct = resolveDateFromText(userText);
-  if (direct.ok) return direct;
+function resolveDateFromConversation(userText, messageHistory = [], options = {}) {
+  const direct = resolveDateFromText(userText, options);
+  if (direct.ok || direct.reason === 'month_requires_day') return direct;
 
   const history = Array.isArray(messageHistory) ? messageHistory : [];
   for (let index = history.length - 1; index >= 0; index -= 1) {
     const item = history[index];
     if (item?.role !== 'user') continue;
-    const parsed = resolveDateFromText(item.content);
+    const parsed = resolveDateFromText(item.content, options);
     if (parsed.ok) return parsed;
   }
   return { ok: false, confidence: 'none', reason: 'unparsed' };

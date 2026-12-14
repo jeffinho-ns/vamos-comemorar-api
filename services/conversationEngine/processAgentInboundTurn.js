@@ -511,7 +511,8 @@ async function processAgentInboundTurn({
   };
 
   const informationalSlotSkip =
-    isInformationalFaqTurn(incomingText) && !looksLikeReservationIntent(incomingText);
+    isInformationalFaqTurn(incomingText) && !looksLikeReservationIntent(incomingText) &&
+    !(Number(lockedEstablishmentId) === 8 && textFieldPatch.reservation_time);
   const slotGuard = informationalSlotSkip
     ? { ok: true, skipped: true }
     : evaluateWorkingStateSlot(workingStateForTurn);
@@ -602,16 +603,45 @@ async function processAgentInboundTurn({
     }
   }
 
-  const focusDateIso =
-    (() => {
-      const fromConversation = resolveDateFromConversation(incomingText, messageHistory);
-      if (fromConversation?.ok && fromConversation.iso) return fromConversation.iso;
-      return (
-        memoryForTurn.workingState?.reservation_date ||
-        memoryForTurn.workingState?.pending_reservation_date_iso ||
-        null
-      );
-    })();
+  const temporalRequest = resolveDateFromConversation(incomingText, messageHistory);
+  const focusDateIso = temporalRequest?.ok ? temporalRequest.iso :
+    temporalRequest?.reason === 'month_requires_day' ? null :
+    (memoryForTurn.workingState?.reservation_date || memoryForTurn.workingState?.pending_reservation_date_iso || null);
+
+  const programQuestion = /\b(programa[cç][aã]o|atra[cç][aã]o|atra[cç][oõ]es|show|dj|m[uú]sica|banda)\b/i.test(incomingText);
+  if (lockedEstablishmentId && programQuestion && temporalRequest?.reason === 'month_requires_day') {
+    const reply = 'Qual dia desse mês você gostaria de consultar? Assim consigo verificar a programação da data certa.';
+    await outboundGateway.sendText(waId, reply);
+    await persistOutbound(reply, 'PROGRAM_DATE_CLARIFICATION');
+    return;
+  }
+  // Preserve the legacy December guard until the hardcoded catalog is retired.
+  if (Number(lockedEstablishmentId) === 8 && programQuestion &&
+      /^\d{4}-\d{2}-\d{2}$/.test(String(focusDateIso || '')) &&
+      !String(focusDateIso).startsWith('2026-12-')) {
+    const { isFaqApplicable } = require('../agent/faqValidity');
+    const [year, month, day] = String(focusDateIso).split('-');
+    const result = await pool.query(
+      "SELECT * FROM establishment_faq WHERE establishment_id = $1 AND is_active = TRUE AND (category = 'evento' OR topic ~* '(programa|musica|atra)')",
+      [lockedEstablishmentId]
+    ).catch(() => ({ rows: [] }));
+    const confirmed = result.rows.some(row => {
+      if (!String(row.answer || '').trim() || !isFaqApplicable(row, focusDateIso)) return false;
+      if (row.validity_type && row.validity_type !== 'legacy') return true;
+      const content = String(row.topic || '') + ' ' + String(row.answer || '');
+      return content.includes(focusDateIso) || content.includes(day+'/'+month+'/'+year);
+    });
+    if (!confirmed) {
+      const reply = 'Ainda não tenho a programação confirmada para ' + day + '/' + month + '/' + year + '. A confirmação precisa vir da equipe da casa.';
+      await persistMemory(pool, conversation.id, {
+        workingState: workingStateForTurn,
+        contextSummary: memory.contextSummary || null,
+      }).catch(() => {});
+      await outboundGateway.sendText(waId, reply);
+      await persistOutbound(reply, 'PROGRAM_CONFIRMATION_PENDING');
+      return;
+    }
+  }
 
   let reservationOperatingBlock = '';
   if (lockedEstablishmentId && pool) {

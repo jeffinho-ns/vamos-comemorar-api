@@ -170,37 +170,69 @@ module.exports = (pool) => {
         }
       }
 
-      if (!artistic_attraction) {
-        return res.status(400).json({
-          success: false,
-          error: 'Atrativo artístico é obrigatório'
-        });
+      // Os campos legados de divulgação só são obrigatórios no cadastro antigo
+      // (sem tipo de OS). OS específicas possuem seus próprios campos e validações
+      // no formulário; exigir artistic_attraction/ticket_prices aqui rejeita
+      // indevidamente a criação de OS de Artista e de Bar/Fornecedor.
+      if (!os_type) {
+        if (!artistic_attraction) {
+          return res.status(400).json({
+            success: false,
+            error: 'Atrativo artístico é obrigatório'
+          });
+        }
+
+        if (!ticket_prices) {
+          return res.status(400).json({
+            success: false,
+            error: 'Informações de preços são obrigatórias'
+          });
+        }
       }
 
-      if (!ticket_prices) {
-        return res.status(400).json({
-          success: false,
-          error: 'Informações de preços são obrigatórias'
-        });
-      }
-
-      // Já existe detalhe nesta casa + data?
-      let existingResult;
+      // Regras de duplicidade:
+      // - OS tipadas (Artista/Banda/DJ ou Bar/Fornecedor) podem coexistir
+      //   na mesma casa e data; quando houver número, ele deve ser único
+      //   dentro da casa e do tipo.
+      // - O cadastro legado (sem os_type) mantém a regra antiga de uma OS
+      //   por casa/data.
+      let existingResult = { rows: [] };
       try {
-        existingResult = await pool.query(
-          `SELECT id FROM operational_details
-            WHERE event_date = $1
-              AND establishment_id IS NOT DISTINCT FROM $2
-              AND (os_type = $3 OR os_type IS NULL)`,
-          [event_date, establishment_id || null, os_type]
-        );
-      } catch (error) {
-        // Se os_type não existe, verificar apenas por data + casa
-        if (error.code === '42703') {
+        if (os_type) {
+          if (os_number && String(os_number).trim()) {
+            existingResult = await pool.query(
+              `SELECT id FROM operational_details
+                WHERE establishment_id IS NOT DISTINCT FROM $1
+                  AND os_type = $2
+                  AND os_number = $3
+                LIMIT 1`,
+              [establishment_id || null, os_type, String(os_number).trim()]
+            );
+          }
+        } else {
           existingResult = await pool.query(
             `SELECT id FROM operational_details
               WHERE event_date = $1
-                AND establishment_id IS NOT DISTINCT FROM $2`,
+                AND establishment_id IS NOT DISTINCT FROM $2
+                AND os_type IS NULL
+              LIMIT 1`,
+            [event_date, establishment_id || null]
+          );
+        }
+      } catch (error) {
+        if (error.code === '42703' && os_type) {
+          return res.status(500).json({
+            success: false,
+            error: 'A estrutura do banco ainda não possui a coluna os_type. Execute a migration PostgreSQL 2026-12-14_add_os_type_postgres.sql.',
+            code: 'OS_TYPE_MIGRATION_REQUIRED'
+          });
+        }
+        if (error.code === '42703' && !os_type) {
+          existingResult = await pool.query(
+            `SELECT id FROM operational_details
+              WHERE event_date = $1
+                AND establishment_id IS NOT DISTINCT FROM $2
+              LIMIT 1`,
             [event_date, establishment_id || null]
           );
         } else {
@@ -209,9 +241,12 @@ module.exports = (pool) => {
       }
 
       if (existingResult.rows.length > 0) {
-        return res.status(400).json({
+        return res.status(409).json({
           success: false,
-          error: `Já existe um detalhe operacional para esta data nesta casa. Use PUT para atualizar.`
+          error: os_type
+            ? 'Já existe uma OS com este número para este estabelecimento e tipo.'
+            : 'Já existe um detalhe operacional legado para esta data nesta casa. Use PUT para atualizar.',
+          code: os_type ? 'DUPLICATE_OS_NUMBER' : 'DUPLICATE_LEGACY_OPERATIONAL_DETAIL'
         });
       }
 
@@ -219,8 +254,8 @@ module.exports = (pool) => {
       const columnsResult = await pool.query(`
         SELECT column_name 
         FROM information_schema.columns 
-        WHERE table_name = 'operational_details' 
-        AND table_schema = 'meu_backup_db'
+        WHERE table_name = 'operational_details'
+        AND table_schema = current_schema()
         ORDER BY ordinal_position
       `);
       
@@ -241,7 +276,11 @@ module.exports = (pool) => {
         visual_reference_url: visual_reference_url || null,
         admin_notes: admin_notes || null,
         operational_instructions: operational_instructions || null,
-        is_active: is_active !== undefined ? (is_active ? 1 : 0) : 1,
+        is_active: is_active === undefined
+          ? true
+          : (typeof is_active === 'string'
+              ? !['false', '0', ''].includes(is_active.trim().toLowerCase())
+              : Boolean(is_active)),
         contractor_name: contractor_name || null,
         contractor_cnpj: contractor_cnpj || null,
         contractor_address: contractor_address || null,
