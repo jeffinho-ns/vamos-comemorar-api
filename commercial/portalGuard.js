@@ -50,9 +50,12 @@ async function assertStagingPool(pool) {
     throw new Error('Portal comercial exige o banco agilizai_saas_staging.');
   }
 
-  const identity = await pool.query('SELECT current_database() AS db');
+  const identity = await pool.query('SELECT current_database() AS db, current_user AS db_user');
   if (!identity.rows[0] || identity.rows[0].db !== 'agilizai_saas_staging') {
     throw new Error('Sessão não está no banco de homologação autorizado.');
+  }
+  if (identity.rows[0].db_user !== 'saas_staging') {
+    throw new Error('Homologação exige usuário PostgreSQL dedicado saas_staging.');
   }
 }
 
