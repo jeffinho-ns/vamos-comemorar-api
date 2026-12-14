@@ -148,8 +148,13 @@ FROM places p
 WHERE p.slug = 'staging-house-alpha'
   AND NOT EXISTS (SELECT 1 FROM eventos e WHERE e.id_place = p.id);
 
-INSERT INTO promoters DEFAULT VALUES
-WHERE NOT EXISTS (SELECT 1 FROM promoters);
+DO $seed_promoters$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM promoters) THEN
+    INSERT INTO promoters DEFAULT VALUES;
+  END IF;
+END
+$seed_promoters$;
 
 COMMIT;
 
