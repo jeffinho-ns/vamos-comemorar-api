@@ -276,7 +276,11 @@ module.exports = (pool) => {
         visual_reference_url: visual_reference_url || null,
         admin_notes: admin_notes || null,
         operational_instructions: operational_instructions || null,
-        is_active: is_active !== undefined ? (is_active ? 1 : 0) : 1,
+        is_active: is_active === undefined
+          ? true
+          : (typeof is_active === 'string'
+              ? !['false', '0', ''].includes(is_active.trim().toLowerCase())
+              : Boolean(is_active)),
         contractor_name: contractor_name || null,
         contractor_cnpj: contractor_cnpj || null,
         contractor_address: contractor_address || null,
