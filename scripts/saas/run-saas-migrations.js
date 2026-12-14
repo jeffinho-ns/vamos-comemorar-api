@@ -32,6 +32,11 @@ async function ensureControlTable() {
   `);
 }
 
+async function controlTableExists() {
+  const { rows } = await pool.query('SELECT to_regclass($1) IS NOT NULL AS exists', [CONTROL_TABLE]);
+  return rows[0] && rows[0].exists === true;
+}
+
 async function getApplied() {
   const { rows } = await pool.query(`SELECT filename FROM ${CONTROL_TABLE}`);
   return new Set(rows.map((r) => r.filename));
@@ -69,8 +74,9 @@ async function main() {
   const confirm = String(process.env.SAAS_MIGRATE_CONFIRM || '').toLowerCase();
   const apply = confirm === 'apply';
 
-  await ensureControlTable();
-  const applied = await getApplied();
+  const hasControlTable = await controlTableExists();
+  if (apply && !hasControlTable) await ensureControlTable();
+  const applied = hasControlTable || apply ? await getApplied() : new Set();
   const pending = listMigrationFiles().filter((f) => !applied.has(f));
 
   if (pending.length === 0) {

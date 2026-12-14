@@ -119,7 +119,7 @@ async function generateInstructionReply({
         {
           model: modelName,
           messages: [
-            { role: 'system', content: systemPrompt },
+            { role: 'system', content: systemPrompt + '\nUse somente fatos explicitamente confirmados nas fichas. Não invente documentos, autorizações ou exigências; informe o que falta confirmar sem prometer contato. Não cumprimente novamente se já houver resposta do Host no histórico. Se cumprimentar no primeiro turno, use o horário informado pelo sistema ou omita a saudação.' },
             { role: 'user', content: userMessage },
           ],
         },
@@ -139,7 +139,12 @@ async function generateInstructionReply({
       });
       const reply = String(completion?.choices?.[0]?.message?.content || '').trim();
       if (!reply) throw new Error('Resposta vazia.');
-      return stripInlineCoaching(reply);
+      const cleaned = stripInlineCoaching(reply);
+      const continued = (history || []).some(m => m.role === 'assistant');
+      const simulated = /^Hoje é \d{2}\/\d{2}\/\d{4}, agora são (\d{2}):\d{2}\./.exec(question);
+      const hour = simulated ? Number(simulated[1]) : Number(new Intl.DateTimeFormat('en-GB', {timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
+      const correct = hour >= 5 && hour < 12 ? 'Bom dia' : hour >= 12 && hour < 18 ? 'Boa tarde' : 'Boa noite';
+      return cleaned.replace(/^(?:bom dia|boa tarde|boa noite)[!,.\s]+/i, continued ? '' : correct + '! ').trim();
     } catch (error) {
       lastError = error;
       console.warn(`[faqInstructionReply] modelo ${modelName} falhou:`, error.message);

@@ -1,11 +1,14 @@
 'use strict';
 
+const { resolveDateFromConversation } = require('../../nlp/dateResolver');
+const { isFaqApplicable } = require('./faqValidity');
 const { isInformationalFaqTurn } = require('./faqTopicCanonical');
 const {
   detectRelevantFaqTopics,
   generateFaqGroundedReply,
   invalidateFaqCache,
   loadRelevantFaqsForEstablishment,
+  loadFaqsMatchingDateMention,
   selectDirectFaqEntries,
 } = require('./faqPrefetchService');
 const {
@@ -39,9 +42,9 @@ function formatSandboxTime(value) {
 function buildSandboxQuestion(message, simulatedDate, simulatedTime) {
   const question = String(message || '').trim();
   if (!question) return '';
-  const dateLabel = formatSandboxDate(simulatedDate);
-  const timeLabel = formatSandboxTime(simulatedTime) || (dateLabel ? '12:00' : '');
-  if (!dateLabel && !formatSandboxTime(simulatedTime)) return question;
+  const now = new Date();
+  const dateLabel = formatSandboxDate(simulatedDate) || new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' }).format(now);
+  const timeLabel = formatSandboxTime(simulatedTime) || (formatSandboxDate(simulatedDate) ? '12:00' : new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now));
   if (dateLabel && timeLabel) return `Hoje é ${dateLabel}, agora são ${timeLabel}. ${question}`;
   return `Agora são ${timeLabel}. ${question}`;
 }
@@ -57,9 +60,9 @@ function summarizeFaqRead(entries, focusTopic) {
   };
 }
 
-async function loadActiveFaqByTopic(pool, establishmentId, topic) {
+async function loadActiveFaqByTopic(pool, establishmentId, topic, targetDate) {
   const result = await pool.query(
-    `SELECT topic, answer, updated_at
+    `SELECT *
        FROM establishment_faq
       WHERE establishment_id = $1
         AND topic = $2
@@ -69,7 +72,7 @@ async function loadActiveFaqByTopic(pool, establishmentId, topic) {
     [establishmentId, topic],
   );
   const row = result.rows[0];
-  if (!row?.answer) return null;
+  if (!row?.answer || !isFaqApplicable(row, targetDate)) return null;
   return {
     topic: String(row.topic),
     answer: String(row.answer).trim(),
@@ -108,6 +111,10 @@ async function runFaqReadTest(pool, input = {}) {
   // Busca e escolha usam a pergunta crua: o prefixo de data/hora simulada não é assunto.
   const customerText = String(input.message || '').trim();
   const informational = isInformationalFaqTurn(customerText);
+  const temporal = resolveDateFromConversation(customerText, history, { referenceDateIso: input.simulatedDate });
+  if (temporal.reason === 'month_requires_day' && /\b(programa[cç][aã]o|atra[cç][aã]o|atra[cç][oõ]es|show|dj|m[uú]sica|banda)\b/i.test(customerText)) {
+    return { reply: 'Qual dia desse mês você gostaria de consultar? Assim consigo verificar a programação da data certa.', sources: [], readFocus: false, informational: true, usedModel: false, verbatim: false };
+  }
 
   if (!focusTopic && looksLikeHousePhotoAsk(customerText)) {
     const houseAssets = await loadActiveAssets(pool, establishmentId, 'casa').catch(() => []);
@@ -141,9 +148,13 @@ async function runFaqReadTest(pool, input = {}) {
     funnelActive: true,
     userText: customerText,
     extraTopics: focusTopic ? [focusTopic] : [],
+    messageHistory: history,
+    referenceDateIso: input.simulatedDate,
   });
-  const focused = focusTopic ? await loadActiveFaqByTopic(pool, establishmentId, focusTopic) : null;
-  const entries = pinFocusedFaq(loaded, focused);
+  const dated = await loadFaqsMatchingDateMention(pool, establishmentId, customerText, history, { referenceDateIso: input.simulatedDate });
+  // Only pin permanent/legacy cards here; dated cards must pass the date retrieval path.
+  const focused = focusTopic ? (dated.find(entry => entry.topic === focusTopic) || await loadActiveFaqByTopic(pool, establishmentId, focusTopic, null)) : null;
+  const entries = pinFocusedFaq([...dated, ...loaded.filter(entry => !dated.some(d => d.topic === entry.topic))], focused);
   const reading = summarizeFaqRead(entries, focusTopic);
   const grounded = focused ? [focused] : entries.filter((entry) => !entry.fallback);
 
