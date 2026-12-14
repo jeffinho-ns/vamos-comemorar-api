@@ -39,6 +39,36 @@ function billingEnabled(res) {
   return true;
 }
 
+function resolvePortalReturnUrl() {
+  const configured = String(process.env.SAAS_COMMERCIAL_PORTAL_RETURN_URL || '').trim();
+  const raw = configured || (process.env.NODE_ENV === 'production' ? '' : 'http://127.0.0.1:3020/comercial/portal');
+  if (!raw) {
+    const error = new Error('url_retorno_comercial_nao_configurada');
+    error.status = 503;
+    throw error;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (_) {
+    const error = new Error('url_retorno_comercial_invalida');
+    error.status = 503;
+    throw error;
+  }
+
+  const localHost = ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname);
+  if (!['http:', 'https:'].includes(parsed.protocol)
+      || (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:')
+      || (!localHost && parsed.protocol !== 'https:')
+      || parsed.username || parsed.password) {
+    const error = new Error('url_retorno_comercial_insegura');
+    error.status = 503;
+    throw error;
+  }
+  return parsed.toString();
+}
+
 function providerName() {
   const mock = isCommercialMockGatewayEnabled();
   const mercadoPago = isMercadoPagoSandboxEnabled();
@@ -79,7 +109,7 @@ function mountBilling(router, { pool, account }) {
         simulateTimeout: req.body && req.body.simulateTimeout === true && name === 'mock',
         failPersistRemote: req.body && req.body.failPersistRemote === true && name === 'mock' && isLoopback(req),
         payerEmail: payer.rows[0] && payer.rows[0].email,
-        backUrl: 'http://127.0.0.1:3020/comercial/portal',
+        backUrl: resolvePortalReturnUrl(),
       });
       return res.status(opened.reused ? 200 : 201).json({
         ...opened,
@@ -254,4 +284,4 @@ function mountBilling(router, { pool, account }) {
   });
 }
 
-module.exports = { mountBilling, MOCK_WEBHOOK_SECRET };
+module.exports = { mountBilling, MOCK_WEBHOOK_SECRET, resolvePortalReturnUrl };
