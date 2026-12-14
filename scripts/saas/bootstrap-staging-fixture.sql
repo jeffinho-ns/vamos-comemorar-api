@@ -20,9 +20,16 @@ SET LOCAL search_path TO meu_backup_db, public;
 
 -- Tabelas legadas mínimas, com colunas exigidas pelas migrations 001–025.
 -- Dados exclusivamente fictícios para validar dependências e backfills.
-CREATE TABLE IF NOT EXISTS users (
+-- O legado usa meu_backup_db.users; a migration 037 também referencia
+-- explicitamente public.users. Mantemos ambas com fixture sintética equivalente.
+CREATE TABLE IF NOT EXISTS meu_backup_db.users (
   id SERIAL PRIMARY KEY,
   email VARCHAR(255) NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS public.users (
+  id SERIAL PRIMARY KEY,
+  email VARCHAR(255) NOT NULL UNIQUE,
+  organization_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS places (
@@ -69,14 +76,47 @@ CREATE TABLE IF NOT EXISTS bars (
 
 CREATE TABLE IF NOT EXISTS restaurant_reservations (
   id SERIAL PRIMARY KEY,
-  establishment_id INTEGER,
-  guest_name VARCHAR(120) NOT NULL DEFAULT 'Convidado QA'
+  client_name VARCHAR(160) NOT NULL DEFAULT 'Convidado QA',
+  client_phone VARCHAR(40),
+  client_email VARCHAR(160),
+  data_nascimento_cliente DATE,
+  reservation_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  reservation_time TIME NOT NULL DEFAULT TIME '19:00',
+  number_of_people INTEGER NOT NULL DEFAULT 2,
+  area_id INTEGER,
+  table_number VARCHAR(80),
+  status VARCHAR(40) NOT NULL DEFAULT 'NOVA',
+  origin VARCHAR(40),
+  notes TEXT,
+  created_by INTEGER,
+  establishment_id INTEGER NOT NULL,
+  evento_id INTEGER,
+  blocks_entire_area BOOLEAN NOT NULL DEFAULT FALSE,
+  area_display_name VARCHAR(160),
+  event_type VARCHAR(80),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS menu_categories (
+  id SERIAL PRIMARY KEY,
+  barid INTEGER NOT NULL REFERENCES bars(id),
+  name VARCHAR(80) NOT NULL,
+  "order" INTEGER NOT NULL DEFAULT 0,
+  organization_id INTEGER
+);
 CREATE TABLE IF NOT EXISTS menu_items (
   id SERIAL PRIMARY KEY,
-  barid INTEGER,
-  name VARCHAR(120) NOT NULL DEFAULT 'Item QA'
+  name VARCHAR(80) NOT NULL DEFAULT 'Item QA',
+  description TEXT,
+  price NUMERIC(10,2) NOT NULL DEFAULT 10,
+  imageurl TEXT,
+  categoryid INTEGER REFERENCES menu_categories(id),
+  barid INTEGER NOT NULL REFERENCES bars(id),
+  subcategory VARCHAR(80),
+  "order" INTEGER NOT NULL DEFAULT 0,
+  seals JSONB,
+  organization_id INTEGER,
+  visible BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE IF NOT EXISTS eventos (
@@ -98,7 +138,10 @@ CREATE TABLE IF NOT EXISTS promoter_convidados (
 );
 
 -- Fixtures sintéticas. IDs são obtidos por chaves naturais, sem assumir sequência.
-INSERT INTO users (email)
+INSERT INTO meu_backup_db.users (email)
+VALUES ('qa-admin@example.invalid')
+ON CONFLICT (email) DO NOTHING;
+INSERT INTO public.users (email)
 VALUES ('qa-admin@example.invalid')
 ON CONFLICT (email) DO NOTHING;
 
@@ -133,8 +176,8 @@ WHERE p.slug = 'staging-house-alpha'
     WHERE r.establishment_id = p.id AND r.guest_name = 'Convidado QA'
   );
 
-INSERT INTO menu_items (barid, name)
-SELECT b.id, 'Item de Cardápio QA'
+INSERT INTO menu_items (barid, name, price)
+SELECT b.id, 'Item de Cardápio QA', 10
 FROM bars b
 WHERE b.slug = 'staging-house-alpha'
   AND NOT EXISTS (
@@ -161,6 +204,7 @@ COMMIT;
 -- Diagnóstico rápido após bootstrap:
 -- SELECT current_database(), current_schema();
 -- SELECT 'users' AS tabela, count(*) FROM meu_backup_db.users
+-- UNION ALL SELECT 'public.users', count(*) FROM public.users
 -- UNION ALL SELECT 'places', count(*) FROM meu_backup_db.places
 -- UNION ALL SELECT 'bars', count(*) FROM meu_backup_db.bars
 -- UNION ALL SELECT 'restaurant_reservations', count(*) FROM meu_backup_db.restaurant_reservations
