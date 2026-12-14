@@ -191,7 +191,7 @@ module.exports = (pool) => {
           `SELECT id FROM operational_details
             WHERE event_date = $1
               AND establishment_id IS NOT DISTINCT FROM $2
-              AND (os_type = $3 OR os_type IS NULL)`,
+              AND os_type IS NOT DISTINCT FROM $3`,
           [event_date, establishment_id || null, os_type]
         );
       } catch (error) {
