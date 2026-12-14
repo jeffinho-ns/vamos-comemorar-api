@@ -201,7 +201,17 @@ module.exports = (pool) => {
           [event_date, establishment_id || null, os_type]
         );
       } catch (error) {
-        // Se os_type não existe, verificar apenas por data + casa
+        // Não fazer fallback por data + estabelecimento para OS tipada:
+        // isso considera uma OS legada (os_type NULL) como duplicada e bloqueia
+        // a criação de Artista/Banda/DJ. A coluna precisa existir no PostgreSQL.
+        if (error.code === '42703' && os_type) {
+          return res.status(500).json({
+            success: false,
+            error: 'A estrutura do banco ainda não possui a coluna os_type. Execute a migration PostgreSQL 2026-12-14_add_os_type_postgres.sql.',
+            code: 'OS_TYPE_MIGRATION_REQUIRED'
+          });
+        }
+
         if (error.code === '42703') {
           existingResult = await pool.query(
             `SELECT id FROM operational_details
@@ -225,8 +235,8 @@ module.exports = (pool) => {
       const columnsResult = await pool.query(`
         SELECT column_name 
         FROM information_schema.columns 
-        WHERE table_name = 'operational_details' 
-        AND table_schema = 'meu_backup_db'
+        WHERE table_name = 'operational_details'
+        AND table_schema = current_schema()
         ORDER BY ordinal_position
       `);
       
