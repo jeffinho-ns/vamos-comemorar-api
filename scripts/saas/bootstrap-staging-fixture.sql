@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS public.users (
 );
 
 CREATE TABLE IF NOT EXISTS places (
-  id SERIAL PRIMARY KEY,
+  id BIGINT PRIMARY KEY,
   slug VARCHAR(120),
   name VARCHAR(255) NOT NULL,
   visible BOOLEAN DEFAULT TRUE,
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS places (
 );
 
 CREATE TABLE IF NOT EXISTS bars (
-  id SERIAL PRIMARY KEY,
+  id BIGINT PRIMARY KEY,
   slug VARCHAR(120),
   name VARCHAR(255) NOT NULL,
   logourl VARCHAR(500),
@@ -170,25 +170,25 @@ INSERT INTO public.users (email)
 VALUES ('qa-admin@example.invalid')
 ON CONFLICT (email) DO NOTHING;
 
-INSERT INTO places (slug, name, visible, email, description, street, number, status)
-SELECT 'staging-house-alpha', 'Staging House Alpha', TRUE,
+INSERT INTO places (id, slug, name, visible, email, description, street, number, status)
+SELECT 1001, 'staging-house-alpha', 'Staging House Alpha', TRUE,
        'alpha@example.invalid', 'Estabelecimento fictício de homologação',
        'Rua de Teste', 100, 'active'
 WHERE NOT EXISTS (SELECT 1 FROM places WHERE slug = 'staging-house-alpha');
 
-INSERT INTO places (slug, name, visible, email, description, street, number, status)
-SELECT 'staging-house-beta', 'Staging House Beta', TRUE,
+INSERT INTO places (id, slug, name, visible, email, description, street, number, status)
+SELECT 1002, 'staging-house-beta', 'Staging House Beta', TRUE,
        'beta@example.invalid', 'Estabelecimento fictício de homologação',
        'Rua de Teste', 200, 'active'
 WHERE NOT EXISTS (SELECT 1 FROM places WHERE slug = 'staging-house-beta');
 
-INSERT INTO bars (slug, name, logourl, address, amenities, custom_seals)
-SELECT 'staging-house-alpha', 'Staging House Alpha', 'https://example.invalid/alpha.png',
+INSERT INTO bars (id, slug, name, logourl, address, amenities, custom_seals)
+SELECT 2001, 'staging-house-alpha', 'Staging House Alpha', 'https://example.invalid/alpha.png',
        'Rua de Teste, 100', 'Dados sintéticos', '[]'::jsonb
 WHERE NOT EXISTS (SELECT 1 FROM bars WHERE slug = 'staging-house-alpha');
 
-INSERT INTO bars (slug, name, logourl, address, amenities, custom_seals)
-SELECT 'staging-menu-only', 'Staging Menu Only', 'https://example.invalid/menu.png',
+INSERT INTO bars (id, slug, name, logourl, address, amenities, custom_seals)
+SELECT 2002, 'staging-menu-only', 'Staging Menu Only', 'https://example.invalid/menu.png',
        'Rua de Teste, 300', 'Dados sintéticos', '[]'::jsonb
 WHERE NOT EXISTS (SELECT 1 FROM bars WHERE slug = 'staging-menu-only');
 
@@ -225,6 +225,10 @@ END
 $seed_promoters$;
 
 COMMIT;
+
+-- Alinha as sequences após reservar IDs sintéticos fora do intervalo legado.
+SELECT setval(pg_get_serial_sequence('meu_backup_db.places', 'id'), GREATEST(1002, COALESCE((SELECT MAX(id) FROM meu_backup_db.places), 1)), true);
+SELECT setval(pg_get_serial_sequence('meu_backup_db.bars', 'id'), GREATEST(2002, COALESCE((SELECT MAX(id) FROM meu_backup_db.bars), 1)), true);
 
 -- Diagnóstico rápido após bootstrap:
 -- SELECT current_database(), current_schema();
