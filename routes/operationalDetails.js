@@ -170,18 +170,24 @@ module.exports = (pool) => {
         }
       }
 
-      if (!artistic_attraction) {
-        return res.status(400).json({
-          success: false,
-          error: 'Atrativo artístico é obrigatório'
-        });
-      }
+      // Os campos legados de divulgação só são obrigatórios no cadastro antigo
+      // (sem tipo de OS). OS específicas possuem seus próprios campos e validações
+      // no formulário; exigir artistic_attraction/ticket_prices aqui rejeita
+      // indevidamente a criação de OS de Artista e de Bar/Fornecedor.
+      if (!os_type) {
+        if (!artistic_attraction) {
+          return res.status(400).json({
+            success: false,
+            error: 'Atrativo artístico é obrigatório'
+          });
+        }
 
-      if (!ticket_prices) {
-        return res.status(400).json({
-          success: false,
-          error: 'Informações de preços são obrigatórias'
-        });
+        if (!ticket_prices) {
+          return res.status(400).json({
+            success: false,
+            error: 'Informações de preços são obrigatórias'
+          });
+        }
       }
 
       // Já existe detalhe nesta casa + data?
@@ -191,7 +197,7 @@ module.exports = (pool) => {
           `SELECT id FROM operational_details
             WHERE event_date = $1
               AND establishment_id IS NOT DISTINCT FROM $2
-              AND (os_type = $3 OR os_type IS NULL)`,
+              AND os_type IS NOT DISTINCT FROM $3`,
           [event_date, establishment_id || null, os_type]
         );
       } catch (error) {
