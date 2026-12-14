@@ -190,20 +190,36 @@ module.exports = (pool) => {
         }
       }
 
-      // Já existe detalhe nesta casa + data?
-      let existingResult;
+      // Regras de duplicidade:
+      // - OS tipadas (Artista/Banda/DJ ou Bar/Fornecedor) podem coexistir
+      //   na mesma casa e data; quando houver número, ele deve ser único
+      //   dentro da casa e do tipo.
+      // - O cadastro legado (sem os_type) mantém a regra antiga de uma OS
+      //   por casa/data.
+      let existingResult = { rows: [] };
       try {
-        existingResult = await pool.query(
-          `SELECT id FROM operational_details
-            WHERE event_date = $1
-              AND establishment_id IS NOT DISTINCT FROM $2
-              AND os_type IS NOT DISTINCT FROM $3`,
-          [event_date, establishment_id || null, os_type]
-        );
+        if (os_type) {
+          if (os_number && String(os_number).trim()) {
+            existingResult = await pool.query(
+              `SELECT id FROM operational_details
+                WHERE establishment_id IS NOT DISTINCT FROM $1
+                  AND os_type = $2
+                  AND os_number = $3
+                LIMIT 1`,
+              [establishment_id || null, os_type, String(os_number).trim()]
+            );
+          }
+        } else {
+          existingResult = await pool.query(
+            `SELECT id FROM operational_details
+              WHERE event_date = $1
+                AND establishment_id IS NOT DISTINCT FROM $2
+                AND os_type IS NULL
+              LIMIT 1`,
+            [event_date, establishment_id || null]
+          );
+        }
       } catch (error) {
-        // Não fazer fallback por data + estabelecimento para OS tipada:
-        // isso considera uma OS legada (os_type NULL) como duplicada e bloqueia
-        // a criação de Artista/Banda/DJ. A coluna precisa existir no PostgreSQL.
         if (error.code === '42703' && os_type) {
           return res.status(500).json({
             success: false,
@@ -211,12 +227,12 @@ module.exports = (pool) => {
             code: 'OS_TYPE_MIGRATION_REQUIRED'
           });
         }
-
-        if (error.code === '42703') {
+        if (error.code === '42703' && !os_type) {
           existingResult = await pool.query(
             `SELECT id FROM operational_details
               WHERE event_date = $1
-                AND establishment_id IS NOT DISTINCT FROM $2`,
+                AND establishment_id IS NOT DISTINCT FROM $2
+              LIMIT 1`,
             [event_date, establishment_id || null]
           );
         } else {
@@ -225,9 +241,12 @@ module.exports = (pool) => {
       }
 
       if (existingResult.rows.length > 0) {
-        return res.status(400).json({
+        return res.status(409).json({
           success: false,
-          error: `Já existe um detalhe operacional para esta data nesta casa. Use PUT para atualizar.`
+          error: os_type
+            ? 'Já existe uma OS com este número para este estabelecimento e tipo.'
+            : 'Já existe um detalhe operacional legado para esta data nesta casa. Use PUT para atualizar.',
+          code: os_type ? 'DUPLICATE_OS_NUMBER' : 'DUPLICATE_LEGACY_OPERATIONAL_DETAIL'
         });
       }
 
