@@ -66,7 +66,7 @@ test('staging exige opt-in, hostname exato, database e usuário dedicados', asyn
     );
     await assert.rejects(
       () => assertStagingPool(fakePool('postgres://u:p@staging.example.test:5432/agilizai_saas_staging', 'agilizai_saas_staging', 'postgres')),
-      /usuário dedicado/,
+      /usuário PostgreSQL dedicado/,
     );
   } finally {
     for (const [name, value] of Object.entries(previous)) {
