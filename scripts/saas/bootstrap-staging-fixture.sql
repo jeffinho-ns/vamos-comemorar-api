@@ -44,7 +44,9 @@ CREATE TABLE IF NOT EXISTS places (
   number BIGINT,
   latitude NUMERIC,
   longitude NUMERIC,
-  status VARCHAR(30) DEFAULT 'active'
+  status VARCHAR(30) DEFAULT 'active',
+  phone VARCHAR(40),
+  organization_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS bars (
@@ -71,7 +73,9 @@ CREATE TABLE IF NOT EXISTS bars (
   menu_category_bg_color VARCHAR(40),
   menu_subcategory_bg_color VARCHAR(40),
   mobile_sidebar_bg_color VARCHAR(40),
-  custom_seals JSONB
+  custom_seals JSONB,
+  organization_id INTEGER,
+  visible BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE IF NOT EXISTS restaurant_reservations (
@@ -121,7 +125,28 @@ CREATE TABLE IF NOT EXISTS menu_items (
 
 CREATE TABLE IF NOT EXISTS eventos (
   id SERIAL PRIMARY KEY,
-  id_place INTEGER
+  id_place INTEGER,
+  organization_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS restaurant_areas (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  description TEXT,
+  capacity_lunch INTEGER DEFAULT 0,
+  capacity_dinner INTEGER DEFAULT 0,
+  is_active BOOLEAN DEFAULT TRUE,
+  establishment_id INTEGER REFERENCES places(id)
+);
+CREATE TABLE IF NOT EXISTS restaurant_tables (
+  id SERIAL PRIMARY KEY,
+  area_id INTEGER NOT NULL REFERENCES restaurant_areas(id),
+  table_number VARCHAR(40) NOT NULL,
+  capacity INTEGER NOT NULL,
+  table_type VARCHAR(40),
+  description TEXT,
+  is_active BOOLEAN DEFAULT TRUE,
+  establishment_id INTEGER REFERENCES places(id)
 );
 
 -- A migration 017 executa UPDATEs nessas três tabelas sem verificar existência.
