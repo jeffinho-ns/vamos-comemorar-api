@@ -29,7 +29,7 @@ DECLARE
     'checkins','checkouts','operational_details','rooftop_conduction',
     'guest_lists','guests','guest_list_gifts','gift_rules',
     'executive_events','event_settings','event_items','event_seals',
-    'eventos_listas','listas','listas_convidados','beneficios','hostess',
+    'eventos','eventos_listas','listas','listas_convidados','beneficios','hostess',
     'promoters','promoter_eventos','promoter_convidados','promoter_comissoes',
     'user_establishment_permissions','permission_audit_logs',
     'role_permission_templates','action_logs','intranet_announcements',
