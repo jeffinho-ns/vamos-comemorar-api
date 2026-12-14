@@ -1,0 +1,164 @@
+-- ============================================================================
+-- Agilizaiapp SaaS — bootstrap sintético de staging
+-- Destino EXCLUSIVO: database agilizai_saas_staging.
+-- Não importa dados da produção. Não contém credenciais nem PII real.
+-- Executar manualmente uma única vez (ou repetir com segurança) antes do
+-- runner de migrations. Este arquivo NÃO é executado automaticamente.
+-- ============================================================================
+DO $guard$
+BEGIN
+  IF current_database() <> 'agilizai_saas_staging' THEN
+    RAISE EXCEPTION 'ABORTADO: database atual (%) não é agilizai_saas_staging', current_database();
+  END IF;
+END
+$guard$;
+
+BEGIN;
+
+CREATE SCHEMA IF NOT EXISTS meu_backup_db;
+SET LOCAL search_path TO meu_backup_db, public;
+
+-- Tabelas legadas mínimas, com colunas exigidas pelas migrations 001–025.
+-- Dados exclusivamente fictícios para validar dependências e backfills.
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  email VARCHAR(255) NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS places (
+  id SERIAL PRIMARY KEY,
+  slug VARCHAR(120),
+  name VARCHAR(255) NOT NULL,
+  visible BOOLEAN DEFAULT TRUE,
+  email VARCHAR(255),
+  description TEXT,
+  logo VARCHAR(500),
+  street VARCHAR(255),
+  number BIGINT,
+  latitude NUMERIC,
+  longitude NUMERIC,
+  status VARCHAR(30) DEFAULT 'active'
+);
+
+CREATE TABLE IF NOT EXISTS bars (
+  id SERIAL PRIMARY KEY,
+  slug VARCHAR(120),
+  name VARCHAR(255) NOT NULL,
+  logourl VARCHAR(500),
+  coverimageurl VARCHAR(500),
+  coverimages TEXT,
+  popupimageurl VARCHAR(500),
+  address VARCHAR(255),
+  amenities TEXT,
+  rating NUMERIC,
+  reviewscount BIGINT,
+  latitude NUMERIC,
+  longitude NUMERIC,
+  facebook VARCHAR(255),
+  instagram VARCHAR(255),
+  whatsapp VARCHAR(255),
+  partner_logos JSONB,
+  menu_category_text_color VARCHAR(40),
+  menu_subcategory_text_color VARCHAR(40),
+  mobile_sidebar_text_color VARCHAR(40),
+  menu_category_bg_color VARCHAR(40),
+  menu_subcategory_bg_color VARCHAR(40),
+  mobile_sidebar_bg_color VARCHAR(40),
+  custom_seals JSONB
+);
+
+CREATE TABLE IF NOT EXISTS restaurant_reservations (
+  id SERIAL PRIMARY KEY,
+  establishment_id INTEGER,
+  guest_name VARCHAR(120) NOT NULL DEFAULT 'Convidado QA'
+);
+
+CREATE TABLE IF NOT EXISTS menu_items (
+  id SERIAL PRIMARY KEY,
+  barid INTEGER,
+  name VARCHAR(120) NOT NULL DEFAULT 'Item QA'
+);
+
+CREATE TABLE IF NOT EXISTS eventos (
+  id SERIAL PRIMARY KEY,
+  id_place INTEGER
+);
+
+-- A migration 017 executa UPDATEs nessas três tabelas sem verificar existência.
+CREATE TABLE IF NOT EXISTS promoters (
+  promoter_id SERIAL PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS promoter_eventos (
+  id SERIAL PRIMARY KEY,
+  promoter_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS promoter_convidados (
+  id SERIAL PRIMARY KEY,
+  promoter_id INTEGER
+);
+
+-- Fixtures sintéticas. IDs são obtidos por chaves naturais, sem assumir sequência.
+INSERT INTO users (email)
+VALUES ('qa-admin@example.invalid')
+ON CONFLICT (email) DO NOTHING;
+
+INSERT INTO places (slug, name, visible, email, description, street, number, status)
+SELECT 'staging-house-alpha', 'Staging House Alpha', TRUE,
+       'alpha@example.invalid', 'Estabelecimento fictício de homologação',
+       'Rua de Teste', 100, 'active'
+WHERE NOT EXISTS (SELECT 1 FROM places WHERE slug = 'staging-house-alpha');
+
+INSERT INTO places (slug, name, visible, email, description, street, number, status)
+SELECT 'staging-house-beta', 'Staging House Beta', TRUE,
+       'beta@example.invalid', 'Estabelecimento fictício de homologação',
+       'Rua de Teste', 200, 'active'
+WHERE NOT EXISTS (SELECT 1 FROM places WHERE slug = 'staging-house-beta');
+
+INSERT INTO bars (slug, name, logourl, address, amenities, custom_seals)
+SELECT 'staging-house-alpha', 'Staging House Alpha', 'https://example.invalid/alpha.png',
+       'Rua de Teste, 100', 'Dados sintéticos', '[]'::jsonb
+WHERE NOT EXISTS (SELECT 1 FROM bars WHERE slug = 'staging-house-alpha');
+
+INSERT INTO bars (slug, name, logourl, address, amenities, custom_seals)
+SELECT 'staging-menu-only', 'Staging Menu Only', 'https://example.invalid/menu.png',
+       'Rua de Teste, 300', 'Dados sintéticos', '[]'::jsonb
+WHERE NOT EXISTS (SELECT 1 FROM bars WHERE slug = 'staging-menu-only');
+
+INSERT INTO restaurant_reservations (establishment_id, guest_name)
+SELECT p.id, 'Convidado QA'
+FROM places p
+WHERE p.slug = 'staging-house-alpha'
+  AND NOT EXISTS (
+    SELECT 1 FROM restaurant_reservations r
+    WHERE r.establishment_id = p.id AND r.guest_name = 'Convidado QA'
+  );
+
+INSERT INTO menu_items (barid, name)
+SELECT b.id, 'Item de Cardápio QA'
+FROM bars b
+WHERE b.slug = 'staging-house-alpha'
+  AND NOT EXISTS (
+    SELECT 1 FROM menu_items m
+    WHERE m.barid = b.id AND m.name = 'Item de Cardápio QA'
+  );
+
+INSERT INTO eventos (id_place)
+SELECT p.id
+FROM places p
+WHERE p.slug = 'staging-house-alpha'
+  AND NOT EXISTS (SELECT 1 FROM eventos e WHERE e.id_place = p.id);
+
+INSERT INTO promoters DEFAULT VALUES
+WHERE NOT EXISTS (SELECT 1 FROM promoters);
+
+COMMIT;
+
+-- Diagnóstico rápido após bootstrap:
+-- SELECT current_database(), current_schema();
+-- SELECT 'users' AS tabela, count(*) FROM meu_backup_db.users
+-- UNION ALL SELECT 'places', count(*) FROM meu_backup_db.places
+-- UNION ALL SELECT 'bars', count(*) FROM meu_backup_db.bars
+-- UNION ALL SELECT 'restaurant_reservations', count(*) FROM meu_backup_db.restaurant_reservations
+-- UNION ALL SELECT 'menu_items', count(*) FROM meu_backup_db.menu_items
+-- UNION ALL SELECT 'eventos', count(*) FROM meu_backup_db.eventos
+-- UNION ALL SELECT 'promoters', count(*) FROM meu_backup_db.promoters;
