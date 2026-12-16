@@ -1,4 +1,5 @@
 const { sendMessage } = require('../whatsappService');
+const { runWithHouseOutbound } = require('../whatsapp/houseOutboundContext');
 const inbox = require('../whatsappInboxRepository');
 const { processConversationFollowUpBatch } = require('../agent/conversationFollowUpEngine');
 
@@ -76,7 +77,9 @@ async function sendReservationFollowup(pool, app, reservation, followupType, mes
   if (!waId) return false;
 
   const message = messageBuilder(reservation);
-  await sendMessage(waId, message);
+  await runWithHouseOutbound(pool, reservation.establishment_id, null, () =>
+    sendMessage(waId, message)
+  );
 
   await pool.query(
     `INSERT INTO reservation_whatsapp_followups (reservation_id, wa_id, followup_type, message_body)

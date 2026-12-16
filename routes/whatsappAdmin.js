@@ -632,7 +632,10 @@ module.exports = (pool, app) => {
             conversationId: existing.id,
             establishmentId,
           });
-          await runWithWame(
+          const { runWithHouseOutbound } = require('../services/whatsapp/houseOutboundContext');
+          await runWithHouseOutbound(
+            pool,
+            establishmentId,
             {
               enabled: true,
               instanceId: wameSend.instanceId,

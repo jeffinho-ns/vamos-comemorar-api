@@ -189,7 +189,9 @@ module.exports = (pool, app) => {
         console.warn('[WhatsApp webhook] deduplicação (mídia) indisponível:', dedupError.message);
       }
       try {
-        await handleInboundMedia(pool, app, { waId, payload, media: inboundMedia });
+        await runWithWhatsappLine(lineContext, () =>
+          handleInboundMedia(pool, app, { waId, payload, media: inboundMedia }),
+        );
         console.log(`[WhatsApp webhook] imagem recebida salva waId=${waId} wamid=${wamid || 'sem-id'}`);
       } catch (mediaError) {
         console.error('[WhatsApp webhook] falha ao processar imagem recebida:', mediaError.message);
