@@ -1,10 +1,15 @@
 class WhatsAppApiError extends Error {
-  constructor(message, { status, responseBody, isTransient }) {
+  constructor(message, { status, responseBody, isTransient, code } = {}) {
     super(message);
     this.name = 'WhatsAppApiError';
     this.status = status;
     this.responseBody = responseBody;
     this.isTransient = Boolean(isTransient);
+    if (code !== undefined && code !== null) {
+      this.code = code;
+    } else if (responseBody?.error?.code !== undefined) {
+      this.code = responseBody.error.code;
+    }
   }
 }
 
@@ -248,15 +253,57 @@ async function sendImage(to, { mediaId, link, caption } = {}) {
   );
 }
 
+const META_MEDIA_UNAVAILABLE_CODE = 131052;
+
+function parseMetaErrorBody(errBody) {
+  try {
+    const parsed = JSON.parse(errBody);
+    return parsed?.error || null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+function isMediaUnavailableError(status, metaErr) {
+  const code = Number(metaErr?.code);
+  if (code === META_MEDIA_UNAVAILABLE_CODE) return true;
+  if (status === 404 || status === 410) return true;
+  return false;
+}
+
+function isTransientMediaFetchError(status, err) {
+  if (err && (err.name === 'AbortError' || err.name === 'TimeoutError' || err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT')) {
+    return true;
+  }
+  if (status === 429 || (typeof status === 'number' && status >= 500)) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Baixa uma mídia recebida via WhatsApp Cloud API.
  * Passo 1: GET /{mediaId} -> retorna URL temporária + mime_type.
  * Passo 2: GET dessa URL (com Bearer) -> binário.
  * Retorna { buffer, mimeType }.
+ * Trata timeout, retry em falhas transitórias e classifica erro Meta 131052 (mídia indisponível).
  */
-async function downloadMedia(mediaId) {
+async function downloadMedia(mediaId, options = {}) {
   const { currentWhatsappLine } = require('./whatsapp/whatsappLineContext');
-  const accessToken = currentWhatsappLine()?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const accessToken =
+    options.accessToken ||
+    currentWhatsappLine()?.accessToken ||
+    process.env.WHATSAPP_ACCESS_TOKEN;
   if (!accessToken) {
     throw new Error('WHATSAPP_ACCESS_TOKEN não definido no ambiente.');
   }
@@ -264,30 +311,91 @@ async function downloadMedia(mediaId) {
     throw new Error('mediaId é obrigatório para baixar mídia.');
   }
 
-  const metaRes = await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!metaRes.ok) {
-    const errBody = await metaRes.text().catch(() => '');
-    throw new Error(`Falha ao obter metadados da mídia: ${metaRes.status} ${errBody}`);
-  }
-  const meta = await metaRes.json();
-  if (!meta?.url) {
-    throw new Error('Mídia sem URL retornada pela Meta.');
-  }
+  const fetchImpl = options.fetchImpl || fetch;
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
+  const maxRetries = Number.isInteger(options.maxRetries) ? Math.max(0, options.maxRetries) : 2;
+  const retryDelayMs = Number(options.retryDelayMs) >= 0 ? Number(options.retryDelayMs) : 400;
 
-  const binRes = await fetch(meta.url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!binRes.ok) {
-    const errBody = await binRes.text().catch(() => '');
-    throw new Error(`Falha ao baixar binário da mídia: ${binRes.status} ${errBody}`);
+  let lastError = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const metaRes = await fetchWithTimeout(
+        fetchImpl,
+        `https://graph.facebook.com/v20.0/${mediaId}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        timeoutMs,
+      );
+      if (!metaRes.ok) {
+        const errBody = await metaRes.text().catch(() => '');
+        const metaErr = parseMetaErrorBody(errBody);
+        const unavailable = isMediaUnavailableError(metaRes.status, metaErr);
+        const err = new WhatsAppApiError(
+          `Falha ao obter metadados da mídia: ${metaRes.status} ${errBody}`,
+          {
+            status: metaRes.status,
+            code: metaErr?.code ?? null,
+            raw: metaErr || errBody,
+          },
+        );
+        err.mediaUnavailable = unavailable;
+        if (!unavailable && isTransientMediaFetchError(metaRes.status, null) && attempt < maxRetries) {
+          lastError = err;
+          if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+
+      const meta = await metaRes.json();
+      if (!meta?.url) {
+        const err = new WhatsAppApiError('Mídia sem URL retornada pela Meta.', { status: 404, code: META_MEDIA_UNAVAILABLE_CODE });
+        err.mediaUnavailable = true;
+        throw err;
+      }
+
+      const binRes = await fetchWithTimeout(
+        fetchImpl,
+        meta.url,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        timeoutMs,
+      );
+      if (!binRes.ok) {
+        const errBody = await binRes.text().catch(() => '');
+        const metaErr = parseMetaErrorBody(errBody);
+        const unavailable = isMediaUnavailableError(binRes.status, metaErr);
+        const err = new WhatsAppApiError(
+          `Falha ao baixar binário da mídia: ${binRes.status} ${errBody}`,
+          {
+            status: binRes.status,
+            code: metaErr?.code ?? null,
+            raw: metaErr || errBody,
+          },
+        );
+        err.mediaUnavailable = unavailable;
+        if (!unavailable && isTransientMediaFetchError(binRes.status, null) && attempt < maxRetries) {
+          lastError = err;
+          if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+
+      const arrayBuffer = await binRes.arrayBuffer();
+      return {
+        buffer: Buffer.from(arrayBuffer),
+        mimeType: meta.mime_type || binRes.headers.get('content-type') || 'application/octet-stream',
+      };
+    } catch (err) {
+      if (err?.mediaUnavailable) throw err;
+      if (isTransientMediaFetchError(err?.status, err) && attempt < maxRetries) {
+        lastError = err;
+        if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
   }
-  const arrayBuffer = await binRes.arrayBuffer();
-  return {
-    buffer: Buffer.from(arrayBuffer),
-    mimeType: meta.mime_type || binRes.headers.get('content-type') || 'application/octet-stream',
-  };
+  throw lastError || new Error('Falha desconhecida ao baixar mídia da Meta.');
 }
 
 module.exports = {
