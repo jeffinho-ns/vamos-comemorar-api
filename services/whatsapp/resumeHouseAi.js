@@ -1,6 +1,6 @@
 'use strict';
 
-const { runWithWame } = require('../wame/wameContext');
+const { runWithHouseOutbound } = require('./houseOutboundContext');
 const { processInboundTurn } = require('../conversationEngine/processInboundTurn');
 
 function didEnableHouseAi(previousEnabled, nextEnabled) {
@@ -73,7 +73,9 @@ async function answerUnansweredHouseConversations(pool, app, establishmentId) {
     const instanceId = instanceIdFromPayload(row.raw_payload);
     const payload = parsePayload(row.raw_payload) || {};
     try {
-      await runWithWame(
+      await runWithHouseOutbound(
+        pool,
+        establishmentId,
         { enabled: true, instanceId: instanceId ? String(instanceId) : null },
         () =>
           processInboundTurn({

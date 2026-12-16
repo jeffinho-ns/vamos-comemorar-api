@@ -1,4 +1,5 @@
 const { sendMessage } = require('../whatsappService');
+const { runWithHouseOutbound } = require('../whatsapp/houseOutboundContext');
 const inbox = require('../whatsappInboxRepository');
 const { getMemory } = require('./agentMemoryService');
 const { loadActiveSettings } = require('./assistantSettingsService');
@@ -182,7 +183,7 @@ async function processConversationFollowUpBatch(pool, app) {
       const text = buildFollowUpText(category);
       const waId = conversationWaId(conversation.wa_id);
       if (!waId) continue;
-      await sendMessage(waId, text);
+      await runWithHouseOutbound(pool, establishmentId, null, () => sendMessage(waId, text));
       await inbox.insertMessage(pool, {
         conversationId: conversation.id,
         direction: 'outbound',

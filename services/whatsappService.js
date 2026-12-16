@@ -255,7 +255,8 @@ async function sendImage(to, { mediaId, link, caption } = {}) {
  * Retorna { buffer, mimeType }.
  */
 async function downloadMedia(mediaId) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+  const { currentWhatsappLine } = require('./whatsapp/whatsappLineContext');
+  const accessToken = currentWhatsappLine()?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
   if (!accessToken) {
     throw new Error('WHATSAPP_ACCESS_TOKEN não definido no ambiente.');
   }
