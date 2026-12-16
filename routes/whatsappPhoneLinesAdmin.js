@@ -7,6 +7,7 @@ const {
   upsertLine,
   disconnectLine,
 } = require('../services/whatsapp/whatsappPhoneLineService');
+const { requestCoexistenceSync } = require('../services/whatsapp/metaCoexistenceSync');
 
 const ADMIN_ROLES = ['admin', 'gerente', 'administrador', 'recepção'];
 
@@ -80,6 +81,34 @@ module.exports = (pool) => {
         return res.status(status).json({
           success: false,
           message: status >= 500 ? 'Falha ao salvar o número da casa.' : error.message,
+        });
+      }
+    },
+  );
+
+  router.post(
+    '/establishments/:id/whatsapp-line/history-sync',
+    auth,
+    authorize(...ADMIN_ROLES),
+    async (req, res) => {
+      const establishmentId = parseEstablishmentId(req.params.id);
+      if (!establishmentId) {
+        return res.status(400).json({ success: false, message: 'ID de estabelecimento inválido.' });
+      }
+      try {
+        const row = await getByEstablishmentId(pool, establishmentId);
+        const results = await requestCoexistenceSync(row);
+        console.log(
+          `[whatsapp-line] history-sync establishment_id=${establishmentId}`,
+          JSON.stringify(results),
+        );
+        return res.json({ success: results.every((r) => r.ok), data: results });
+      } catch (error) {
+        const status = Number(error.statusCode) || 500;
+        console.error(`[whatsapp-line] history-sync establishment_id=${establishmentId}:`, error.message);
+        return res.status(status).json({
+          success: false,
+          message: status >= 500 ? 'Falha ao pedir o histórico à Meta.' : error.message,
         });
       }
     },
