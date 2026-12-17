@@ -271,14 +271,47 @@ async function openNextCycle(pool, accountId) {
   }
 }
 
-async function cancelSubscription(pool, accountId) {
-  const updated = await pool.query(
-    `UPDATE meu_backup_db.commercial_subscriptions SET status = 'canceled'
-      WHERE account_id = $1 AND status <> 'canceled'
-      RETURNING public_id, status`,
+async function cancelSubscription(pool, accountId, options = {}) {
+  const current = await pool.query(
+    `SELECT s.id, s.public_id, s.status, s.provider_subscription_id, c.provider
+       FROM meu_backup_db.commercial_subscriptions s
+       LEFT JOIN meu_backup_db.commercial_checkouts c ON c.id = s.checkout_id
+      WHERE s.account_id = $1 AND s.status <> 'canceled'
+      ORDER BY s.id DESC LIMIT 1`,
     [accountId],
   );
+  const sub = current.rows[0];
+  if (!sub) refuse(404, 'assinatura_ausente');
+
+  let remoteResult = null;
+  if (sub.provider === 'mercadopago' && sub.provider_subscription_id) {
+    const { MercadoPagoSubscriptionProvider } = require('./mercadoPagoSubscriptionProvider');
+    const mp = options.provider || new MercadoPagoSubscriptionProvider();
+    remoteResult = await mp.cancelSubscription(sub.provider_subscription_id);
+    if (remoteResult.retryRequired) {
+      console.warn(
+        `[billing] cancelamento remoto MP pendente de reconciliação accountId=${accountId} providerSubId=${sub.provider_subscription_id} reason=${remoteResult.reason || 'unknown'} remoteStatus=${remoteResult.remoteStatus}`,
+      );
+    }
+  }
+
+  const updated = await pool.query(
+    `UPDATE meu_backup_db.commercial_subscriptions SET status = 'canceled'
+      WHERE id = $1 AND status <> 'canceled'
+      RETURNING public_id, status`,
+    [sub.id],
+  );
   if (!updated.rows[0]) refuse(404, 'assinatura_ausente');
+
+  if (remoteResult) {
+    return {
+      ...updated.rows[0],
+      remoteCanceled: Boolean(remoteResult.remoteCanceled),
+      retryRequired: Boolean(remoteResult.retryRequired),
+      remoteStatus: remoteResult.remoteStatus || null,
+      ...(remoteResult.reason ? { remoteReason: remoteResult.reason } : {}),
+    };
+  }
   return updated.rows[0];
 }
 

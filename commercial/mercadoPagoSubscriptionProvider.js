@@ -27,6 +27,38 @@ function fail(status, code) {
   throw error;
 }
 
+function isMercadoPagoLiveAuthorized() {
+  return String(process.env.MERCADO_PAGO_SAAS_LIVE || '').trim().toLowerCase() === 'on';
+}
+
+function assertProviderReady() {
+  const creds = saasCredentials();
+  if (!isMercadoPagoSaasEnabled()) {
+    fail(403, 'mercado_pago_saas_desabilitado');
+  }
+
+  if (creds.environment === 'production') {
+    if (!isMercadoPagoProductionEnabled() || !isMercadoPagoLiveAuthorized()) {
+      fail(403, 'producao_proibida');
+    }
+    if (isMercadoPagoSandboxAuthorized()) {
+      fail(403, 'ambientes_conflitantes');
+    }
+    if (!creds.accessToken || !creds.webhookSecret) {
+      fail(503, 'credencial_saas_invalida');
+    }
+    if (creds.accessToken.startsWith('TEST-')) {
+      fail(403, 'credencial_teste_em_producao');
+    }
+    if (process.env.MP_ACCESS_TOKEN && process.env.MP_ACCESS_TOKEN === creds.accessToken) {
+      fail(503, 'credencial_de_outro_produto');
+    }
+    return creds;
+  }
+
+  return assertSandboxReady();
+}
+
 function assertSandboxReady() {
   const creds = saasCredentials();
   if (creds.environment === 'production' || isMercadoPagoProductionEnabled()) {
@@ -48,6 +80,17 @@ function assertSandboxReady() {
  * Assinatura sem plano fixo. O valor vem da cotação, em reais só na borda do fornecedor.
  * Não envia card_token_id: o checkout hospedado devolve init_point quando o sandbox estiver autorizado.
  */
+function resolvePayerEmail(accountEmail, environment) {
+  const current = String(accountEmail || '').trim();
+  if (environment === 'production') {
+    if (!current || current.toLowerCase().endsWith('@testuser.com')) {
+      fail(400, 'email_comprador_invalido_em_producao');
+    }
+    return current;
+  }
+  return sandboxPayerEmail(current);
+}
+
 function sandboxPayerEmail(accountEmail) {
   const current = String(accountEmail || '').trim();
   if (current.toLowerCase().endsWith('@testuser.com')) return current;
@@ -140,10 +183,14 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
   }
 
   async request(path, options) {
-    const creds = assertSandboxReady();
+    const creds = assertProviderReady();
     const transport = this.transport || fetch;
     let response;
     try {
+      const payload =
+        options.body && typeof options.body !== 'string'
+          ? JSON.stringify(options.body)
+          : options.body;
       response = await transport(`${MP_API_BASE}${path}`, {
         method: options.method || 'GET',
         headers: {
@@ -151,7 +198,7 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
           'Content-Type': 'application/json',
           ...(options.headers || {}),
         },
-        body: options.body,
+        body: payload,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
@@ -167,6 +214,7 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
       const message = String(data.message || '');
       const error = new Error(message.includes('test users') ? 'pagador_de_teste_obrigatorio' : 'mercado_pago_recusou');
       error.status = definitive ? 409 : 502;
+      error.providerHttpStatus = response.status;
       error.maybeCreated = options.method === 'POST' && !definitive;
       throw error;
     }
@@ -174,9 +222,10 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
   }
 
   async createSubscription(input) {
+    const creds = assertProviderReady();
     const body = buildPreapprovalBody({
       ...input,
-      payerEmail: sandboxPayerEmail(input.payerEmail),
+      payerEmail: resolvePayerEmail(input.payerEmail, creds.environment),
       notificationUrl: input.notificationUrl || notificationUrl(),
     });
     const data = await this.request('/preapproval', {
@@ -191,6 +240,49 @@ class MercadoPagoSubscriptionProvider extends PaymentProvider {
       simulated: false,
       initPoint: data.init_point || null,
     };
+  }
+
+  async cancelSubscription(providerSubscriptionId) {
+    if (!providerSubscriptionId) {
+      return { remoteCanceled: false, remoteStatus: 'missing_id', retryRequired: false };
+    }
+    const path = `/preapproval/${encodeURIComponent(String(providerSubscriptionId))}`;
+    try {
+      const data = await this.request(path, {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'cancelled' }),
+      });
+      const status = String(data.status || 'cancelled').toLowerCase();
+      return {
+        remoteCanceled: status === 'cancelled',
+        remoteStatus: status,
+        retryRequired: status !== 'cancelled',
+      };
+    } catch (error) {
+      if (error.status === 409) {
+        try {
+          const current = await this.request(path, { method: 'GET' });
+          const currentStatus = String(current.status || '').toLowerCase();
+          if (currentStatus === 'cancelled') {
+            return { remoteCanceled: true, remoteStatus: 'cancelled', retryRequired: false };
+          }
+          return {
+            remoteCanceled: false,
+            remoteStatus: currentStatus || 'unknown',
+            retryRequired: true,
+            reason: 'mp_409_pending_settlement',
+          };
+        } catch (_consultErr) {
+          return {
+            remoteCanceled: false,
+            remoteStatus: 'unknown',
+            retryRequired: true,
+            reason: 'mp_409_consult_failed',
+          };
+        }
+      }
+      throw error;
+    }
   }
 
   async searchByExternalReference(externalReference) {
@@ -266,6 +358,8 @@ module.exports = {
   buildPreapprovalBody,
   verifyWebhookSignature,
   assertSandboxReady,
+  assertProviderReady,
   saasCredentials,
   sandboxPayerEmail,
+  resolvePayerEmail,
 };
