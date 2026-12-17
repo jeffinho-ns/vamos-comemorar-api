@@ -59,11 +59,21 @@ async function assertStagingPool(pool) {
   }
 }
 
+async function assertProductionPool(pool) {
+  const prodEnabled = String(process.env.SAAS_COMMERCIAL_PRODUCTION_ENABLED || '').trim().toLowerCase() === 'on';
+  const mpLive = String(process.env.MERCADO_PAGO_SAAS_LIVE || '').trim().toLowerCase() === 'on';
+  if (!prodEnabled || !mpLive) {
+    throw new Error('Modo de banco comercial não autorizado. Produção permanece bloqueada.');
+  }
+  await pool.query('SELECT 1');
+}
+
 async function assertCommercialTestPool(pool) {
   const mode = databaseMode();
   if (mode === 'isolated') return assertIsolatedPool(pool);
   if (mode === 'staging') return assertStagingPool(pool);
+  if (mode === 'production') return assertProductionPool(pool);
   throw new Error('Modo de banco comercial não autorizado. Produção permanece bloqueada.');
 }
 
-module.exports = { assertCommercialTestPool, assertIsolatedPool, assertStagingPool };
+module.exports = { assertCommercialTestPool, assertIsolatedPool, assertStagingPool, assertProductionPool };
