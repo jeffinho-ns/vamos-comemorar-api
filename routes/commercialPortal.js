@@ -121,14 +121,15 @@ module.exports = function commercialPortal(pool) {
   }
 
   router.get('/config', async (_req, res) => {
+    const flags = require('../commercial/flags');
     res.json({
       portal: true,
       demo: isCommercialDemoEnabled(),
-      checkout: false,
+      checkout: flags.isCommercialCheckoutEnabled(),
       mockGateway: isCommercialMockGatewayEnabled(),
-      mercadoPago: isMercadoPagoSandboxEnabled(),
+      mercadoPago: flags.isMercadoPagoActive(),
       financePortal: isFinancePortalEnabled(),
-      provisioning: false,
+      provisioning: flags.isFlagOn('SAAS_SELF_SERVICE_PROVISIONING_ENABLED'),
     });
   });
 

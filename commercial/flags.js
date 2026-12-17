@@ -132,6 +132,14 @@ function isMercadoPagoProductionEnabled() {
   return isFlagOn('MERCADO_PAGO_SAAS_PRODUCTION_ENABLED');
 }
 
+function isMercadoPagoProductionLive() {
+  return isMercadoPagoSaasEnabled() && isMercadoPagoProductionEnabled() && isFlagOn('MERCADO_PAGO_SAAS_LIVE');
+}
+
+function isMercadoPagoActive() {
+  return isMercadoPagoSandboxEnabled() || isMercadoPagoProductionLive();
+}
+
 function isCommercialWebhooksEnabled() {
   return isFlagOn('SAAS_COMMERCIAL_WEBHOOKS_ENABLED');
 }
@@ -180,6 +188,8 @@ module.exports = {
   isMercadoPagoSaasEnabled,
   isMercadoPagoSandboxAuthorized,
   isMercadoPagoProductionEnabled,
+  isMercadoPagoProductionLive,
+  isMercadoPagoActive,
   isCommercialWebhooksEnabled,
   isFinancePortalEnabled,
   isSubscriptionChangesEnabled,

@@ -5,6 +5,7 @@ const {
   isCommercialCheckoutEnabled,
   isCommercialMockGatewayEnabled,
   isMercadoPagoSandboxEnabled,
+  isMercadoPagoActive,
   isCommercialWebhooksEnabled,
   isFinancePortalEnabled,
   isSubscriptionChangesEnabled,
@@ -71,7 +72,7 @@ function resolvePortalReturnUrl() {
 
 function providerName() {
   const mock = isCommercialMockGatewayEnabled();
-  const mercadoPago = isMercadoPagoSandboxEnabled();
+  const mercadoPago = isMercadoPagoActive();
   if (mock && mercadoPago) {
     const error = new Error('provedor_ambiguo');
     error.status = 409;
@@ -207,7 +208,7 @@ function mountBilling(router, { pool, account }) {
 
   router.post('/webhooks/mercadopago', async (req, res, next) => {
     try {
-      if (!isCommercialWebhooksEnabled() || !isMercadoPagoSandboxEnabled()) {
+      if (!isCommercialWebhooksEnabled() || !isMercadoPagoActive()) {
         return res.status(404).json({ error: 'not_found' });
       }
       if (!allowWebhook(req, res)) return undefined;
