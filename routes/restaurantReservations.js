@@ -40,6 +40,7 @@ module.exports = (pool) => {
   // SaaS multi-tenant: identifica o usuário se houver token e OBSERVA acesso por tenant.
   // INERTE enquanto SAAS_MODE != observe/on — não bloqueia nada (ver tenancy/README.md).
   router.use(optionalAuth);
+  router.use(require('../commercial/publicationGate').publicationMiddleware(pool, 'reservas'));
   router.use(tenantMiddleware());
   router.use(requireModule('reservas'));
   router.use(reservasPermissionMiddleware);
@@ -766,9 +767,10 @@ module.exports = (pool) => {
       const establishmentId = canonicalizeReservaEstablishmentId(
         parseInt(String(req.query.establishment_id || ''), 10) || 0
       );
-      const reservationDate = req.query.date
-        ? String(req.query.date).slice(0, 10)
-        : null;
+      const { normalizeReservationDateToYmd } = require('../services/areaCapacityCheck');
+      const reservationDate = normalizeReservationDateToYmd(
+        req.query.date != null ? String(req.query.date) : null
+      );
       const people = parseInt(String(req.query.people || req.query.number_of_people || '0'), 10);
       const excludeId = req.query.exclude_reservation_id
         ? parseInt(String(req.query.exclude_reservation_id), 10)
@@ -777,7 +779,7 @@ module.exports = (pool) => {
       if (!Number.isFinite(areaId) || areaId <= 0 || !establishmentId || !reservationDate) {
         return res.status(400).json({
           success: false,
-          error: 'Parâmetros obrigatórios: area_id, establishment_id, date',
+          error: 'Parâmetros obrigatórios válidos: area_id, establishment_id, date (YYYY-MM-DD)',
         });
       }
 

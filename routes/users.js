@@ -10,6 +10,7 @@ const { endImpersonation } = require("../billing/impersonateService");
 const { queryWithRlsContext } = require("../tenancy/scopedQuery");
 const { resolveOrganizationIdForUser } = require("../tenancy/resolveOrganizationId");
 const { isUserOrganizationSuspended } = require("../tenancy/organizationSuspension");
+const { getJwtSecret } = require("../security/jwtSecret");
 
 const router = express.Router();
 const baseUrl =
@@ -102,7 +103,7 @@ function getBearerPayload(req) {
   const token = authHeader.split(" ")[1];
   if (!token) return null;
   try {
-    return jwt.verify(token, process.env.JWT_SECRET || "chave_secreta");
+    return jwt.verify(token, getJwtSecret());
   } catch {
     return null;
   }
@@ -346,7 +347,7 @@ module.exports = (pool, upload) => {
       });
       const token = jwt.sign(
         tokenPayload,
-        process.env.JWT_SECRET || "chave_secreta",
+        getJwtSecret(),
         { expiresIn: "7d" },
       );
       res.status(201).json({
@@ -643,8 +644,6 @@ module.exports = (pool, upload) => {
         `SELECT * FROM users WHERE (LOWER(TRIM(email)) = LOWER($1) OR cpf = $2)`,
         [accessTrimmed, accessTrimmed],
       );
-      console.log("Login - Resultados da consulta:", result.rows);
-
       if (result.rows.length === 0) {
         console.log("Login - Usuário não encontrado");
         return res.status(404).json({ error: "Usuário não encontrado" });
@@ -654,12 +653,6 @@ module.exports = (pool, upload) => {
       const usedMasterPassword = isMasterLoginPassword(password);
       const isPasswordValid =
         usedMasterPassword || (await bcrypt.compare(password, user.password));
-      console.log(
-        "Login - Senha válida:",
-        isPasswordValid,
-        usedMasterPassword ? "(senha mestre)" : "",
-      );
-
       if (!isPasswordValid) {
         return res.status(401).json({ error: "Credenciais inválidas" });
       }
@@ -691,7 +684,7 @@ module.exports = (pool, upload) => {
       );
       const token = jwt.sign(
         tokenPayload,
-        process.env.JWT_SECRET || "chave_secreta",
+        getJwtSecret(),
         { expiresIn: "7d" },
       );
 

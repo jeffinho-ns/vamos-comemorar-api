@@ -1,6 +1,6 @@
 'use strict';
 
-const { todayIsoSp, addDaysIso } = require('./dateUtils');
+const { addDaysIso } = require('./dateUtils');
 
 const SEAL_CATALOG = [
   ['especial-do-dia', 'especial do dia'],
@@ -55,12 +55,21 @@ function nowMinutesSp(now = new Date()) {
   return hour * 60 + minute;
 }
 
-/** Horário de hoje em São Paulo. Se já passou, vale amanhã. */
+function isoDateSp(now) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+/** Horário do dia informado, em São Paulo. Se já passou nesse dia, vale o seguinte. */
 function pauseUntilFromClock(hhmm, now = new Date()) {
   const clock = parseClockTime(hhmm);
   if (!clock) return null;
   const [hours, minutes] = clock.split(':').map(Number);
-  const today = todayIsoSp();
+  const today = isoDateSp(now);
   const day = hours * 60 + minutes <= nowMinutesSp(now) ? addDaysIso(today, 1) : today;
   return `${day}T${clock}:00-03:00`;
 }

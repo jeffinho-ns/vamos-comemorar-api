@@ -54,6 +54,60 @@ function isConfirmingStatus(status) {
   return s === 'confirmed' || s === 'confirmada';
 }
 
+/**
+ * Converte Date (retornado pelo driver pg ou JS) ou string ISO/YYYY-MM-DD
+ * em string estritamente válida "YYYY-MM-DD", independente de locale/timezone.
+ * Rejeita datas inválidas, nulas ou fora do calendário real (ex: "Fri Dec 18", "2026-02-30").
+ */
+function normalizeReservationDateToYmd(value) {
+  if (value == null || value === '') return null;
+
+  let year;
+  let month;
+  let day;
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    year = value.getFullYear();
+    month = value.getMonth() + 1;
+    day = value.getDate();
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/);
+    if (!match) return null;
+    year = Number(match[1]);
+    month = Number(match[2]);
+    day = Number(match[3]);
+  } else {
+    return null;
+  }
+
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1900 ||
+    year > 2100 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 function resolveAreaCapacity(areaRow) {
   if (!areaRow) return 0;
   const dinner = Math.max(0, Number(areaRow.capacity_dinner) || 0);
@@ -100,9 +154,7 @@ function pickRestrictedLabel(candidates) {
 async function checkAreaCapacity(pool, args = {}) {
   const reservationId = Number(args.reservationId) || null;
   let areaId = args.areaId != null ? Number(args.areaId) : null;
-  let reservationDate = args.reservationDate
-    ? String(args.reservationDate).slice(0, 10)
-    : null;
+  let reservationDate = normalizeReservationDateToYmd(args.reservationDate);
   let establishmentId =
     args.establishmentId != null ? Number(args.establishmentId) : null;
   let requestedPeople =
@@ -122,7 +174,7 @@ async function checkAreaCapacity(pool, args = {}) {
       SELECT
         rr.id,
         rr.area_id,
-        rr.reservation_date,
+        TO_CHAR(rr.reservation_date, 'YYYY-MM-DD') AS reservation_date,
         rr.establishment_id,
         rr.number_of_people,
         rr.area_display_name,
@@ -145,8 +197,7 @@ async function checkAreaCapacity(pool, args = {}) {
     const row = rr.rows[0];
     areaId = areaId != null && Number.isFinite(areaId) ? areaId : Number(row.area_id) || null;
     reservationDate =
-      reservationDate ||
-      (row.reservation_date ? String(row.reservation_date).slice(0, 10) : null);
+      reservationDate || normalizeReservationDateToYmd(row.reservation_date);
     establishmentId =
       establishmentId != null && Number.isFinite(establishmentId)
         ? establishmentId
@@ -289,6 +340,7 @@ async function checkAreaCapacity(pool, args = {}) {
 
 module.exports = {
   normalizeLabel,
+  normalizeReservationDateToYmd,
   isCapacityRestrictedAreaName,
   isConfirmingStatus,
   resolveAreaCapacity,

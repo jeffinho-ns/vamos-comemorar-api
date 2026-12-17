@@ -14,6 +14,8 @@ const { loadUepRbacAndMenuAccess } = require('./uepToRbacPermissions');
 const { ALLOWED_MENU_KEYS } = require('./menuAccess');
 const { BI_PAGE_KEYS } = require('./biMenuAccess');
 const { cachedByPool, buildUserCacheKey } = require('./scopeCache');
+const { selectActiveOrganization } = require('./activeOrganization');
+const { isCommercialEntitlementsEnforced } = require('../commercial/flags');
 
 const ALLOW_ALL = Object.freeze({ allowAll: true, modules: ['*'], permissions: ['*'] });
 
@@ -65,18 +67,26 @@ async function loadEstablishmentModuleKeys(pool, orgId, establishmentIds) {
  * @returns {{ allowAll: boolean, modules: string[], permissions: string[], organizationId: number|null }}
  */
 async function resolveEntitlements(pool, user) {
-  if (user?.is_super_admin === true) {
-    return {
-      ...ALLOW_ALL,
-      organizationId: null,
-      menuAccess: [...ALLOWED_MENU_KEYS],
-      biMenuAccess: [...BI_PAGE_KEYS],
-    };
-  }
+  const resolved = user?.is_super_admin === true
+    ? {
+        ...ALLOW_ALL,
+        organizationId: null,
+        menuAccess: [...ALLOWED_MENU_KEYS],
+        biMenuAccess: [...BI_PAGE_KEYS],
+      }
+    : await cachedByPool(pool, 'entitlements', buildUserCacheKey(user), () =>
+        resolveEntitlementsUncached(pool, user),
+      );
 
-  return cachedByPool(pool, 'entitlements', buildUserCacheKey(user), () =>
-    resolveEntitlementsUncached(pool, user),
-  );
+  try {
+    const { annotateCommercialDecision, commercialAnnotationActive } = require('../commercial/annotateEntitlements');
+    if (commercialAnnotationActive()) {
+      return await annotateCommercialDecision(pool, resolved);
+    }
+  } catch (err) {
+    console.error('[commercial] anotação ignorada', err && err.message ? err.message : err);
+  }
+  return resolved;
 }
 
 async function resolveEntitlementsUncached(pool, user) {
@@ -108,7 +118,27 @@ async function resolveEntitlementsUncached(pool, user) {
     };
   }
 
-  const orgId = scope.organizationIds[0] || null;
+  let orgId = null;
+  if (Array.isArray(scope.organizationIds) && scope.organizationIds.length > 0) {
+    const selection = selectActiveOrganization({
+      organizationIds: scope.organizationIds,
+      tokenOrganizationId: user && user.organization_id,
+      requestedOrganizationId: user && user.active_organization_id,
+      isSuperAdmin: false,
+    });
+    if (!selection.ok) {
+      return {
+        allowAll: false,
+        modules: [],
+        permissions: [],
+        organizationId: null,
+        contextRequired: true,
+        menuAccess,
+        biMenuAccess,
+      };
+    }
+    orgId = selection.organizationId;
+  }
   if (!orgId) {
     if (Array.isArray(scope.establishmentIds) && scope.establishmentIds.length > 0) {
       return {
@@ -132,13 +162,14 @@ async function resolveEntitlementsUncached(pool, user) {
     };
   }
 
+  let subStatus;
   try {
     const subRes = await pool.query(
       `SELECT status FROM meu_backup_db.subscriptions
         WHERE organization_id = $1 ORDER BY id DESC LIMIT 1`,
       [orgId],
     );
-    const subStatus = subRes.rows[0]?.status;
+    subStatus = subRes.rows[0]?.status;
     if (subStatus === 'past_due' || subStatus === 'canceled') {
       return {
         allowAll: false,
@@ -151,8 +182,65 @@ async function resolveEntitlementsUncached(pool, user) {
         biMenuAccess,
       };
     }
-  } catch (_) {
-    /* fail-open em erro de billing */
+  } catch (err) {
+    console.error('[entitlements] falha ao ler assinatura', {
+      organizationId: orgId,
+      message: err && err.message ? err.message : String(err),
+    });
+    if (isCommercialEntitlementsEnforced()) throw err;
+    subStatus = 'unreadable';
+  }
+
+  if (isCommercialEntitlementsEnforced() && subStatus == null) {
+    let commercialMode = 'managed';
+    try {
+      const modeRes = await pool.query(
+        `SELECT commercial_mode FROM meu_backup_db.organizations WHERE id = $1`,
+        [orgId],
+      );
+      commercialMode = modeRes.rows[0]?.commercial_mode || 'managed';
+    } catch (err) {
+      if (!(err && err.code === '42703')) throw err;
+    }
+    if (commercialMode === 'self_service') {
+      return {
+        allowAll: false,
+        modules: [],
+        permissions: [],
+        organizationId: orgId,
+        billingBlocked: true,
+        subscriptionMissing: true,
+        menuAccess,
+        biMenuAccess,
+      };
+    }
+  }
+  if (
+    isCommercialEntitlementsEnforced() &&
+    (subStatus === 'pending' || subStatus === 'pending_payment' || subStatus === 'incomplete')
+  ) {
+    let commercialMode = 'managed';
+    try {
+      const modeRes = await pool.query(
+        `SELECT commercial_mode FROM meu_backup_db.organizations WHERE id = $1`,
+        [orgId],
+      );
+      commercialMode = modeRes.rows[0]?.commercial_mode || 'managed';
+    } catch (err) {
+      if (!(err && err.code === '42703')) throw err;
+    }
+    if (commercialMode === 'self_service') {
+      return {
+        allowAll: false,
+        modules: [],
+        permissions: [],
+        organizationId: orgId,
+        billingBlocked: true,
+        subscriptionStatus: subStatus,
+        menuAccess,
+        biMenuAccess,
+      };
+    }
   }
 
   // Módulos habilitados da organização (override > plano)
@@ -208,9 +296,13 @@ async function resolveEntitlementsUncached(pool, user) {
     orgId,
     scope.establishmentIds || [],
   );
-  if (Array.isArray(establishmentModules) && establishmentModules.length > 0) {
-    const allowed = new Set(establishmentModules);
-    modules = modules.filter((key) => allowed.has(key));
+  if (Array.isArray(establishmentModules)) {
+    if (establishmentModules.length === 0) {
+      modules = [];
+    } else {
+      const allowed = new Set(establishmentModules);
+      modules = modules.filter((key) => allowed.has(key));
+    }
   }
 
   permissions = restrictPermissionsToModules(permissions, modules);

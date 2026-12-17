@@ -222,7 +222,17 @@ function detectConversationWeekday({ userText = '', history = [], workingState =
  * (ex.: ambiente de teste offline). Nunca vaza "se perguntarem" nem despeja
  * todos os dias da semana quando já sabemos o dia em foco.
  */
-function fallbackReferenceReply(answer, { focusWeekday = '' } = {}) {
+function wantsProgramDetail(userText) {
+  return /atra[cç][oõ]es?|programa[cç][aã]o|o que (?:vai |tem |rola )|que rola|estilo musical|qual a banda|que banda/i.test(
+    String(userText || '')
+  );
+}
+
+function sentenceMentionsOtherWeekday(sentence, focusWeekday) {
+  return WEEKDAY_PATTERNS.some((day) => day.key !== focusWeekday && day.re.test(sentence));
+}
+
+function fallbackReferenceReply(answer, { focusWeekday = '', userText = '' } = {}) {
   const analyzed = analyzeFaqAnswer(answer);
   const sentences = splitFaqSentences(analyzed.speech);
   if (!sentences.length) return '';
@@ -235,9 +245,16 @@ function fallbackReferenceReply(answer, { focusWeekday = '' } = {}) {
         const disclaimer = sentences.find((sentence) =>
           /valores (?:sujeitos|e (?:condi|program))|podem mudar/i.test(sentence)
         );
-        const picked = disclaimer && !matching.includes(disclaimer)
-          ? [...matching, disclaimer]
-          : matching;
+        const programSentences = wantsProgramDetail(userText)
+          ? sentences.filter(
+              (sentence) =>
+                /pagode|\bdj\b|sertanejo|projeto é|ao vivo|show/i.test(sentence) &&
+                !sentenceMentionsOtherWeekday(sentence, focusWeekday) &&
+                !matching.includes(sentence)
+            )
+          : [];
+        const picked = [...matching, ...programSentences];
+        if (disclaimer && !picked.includes(disclaimer)) picked.push(disclaimer);
         return picked.join(' ').trim();
       }
     }

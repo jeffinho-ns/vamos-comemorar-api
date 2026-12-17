@@ -14,6 +14,8 @@
 const { isSaasObserving, isSaasEnforced } = require('./featureFlags');
 const { loadUserScope, canAccessEstablishment } = require('./tenantScope');
 const { runWithRequestTenant } = require('./requestContext');
+const { selectActiveOrganization } = require('./activeOrganization');
+const { closureReadAllowed } = require('../commercial/enforceOnRequest');
 
 function getPool(req) {
   return req.app && typeof req.app.get === 'function' ? req.app.get('pool') : null;
@@ -52,9 +54,32 @@ function tenantMiddleware(options = {}) {
 
     const requestedEst = readRequestedEstablishmentId(req, { ignoreQueryEstablishmentId });
     const tokenOrgId = Number(req.user.organization_id);
-    const primaryOrganizationId =
-      scope.organizationIds[0] ??
-      (Number.isFinite(tokenOrgId) && tokenOrgId > 0 ? tokenOrgId : null);
+    const isAdmin = scope.isAdmin === true || req.user.is_super_admin === true;
+    const requestedOrg =
+      (req.headers && req.headers['x-organization-id']) ||
+      (req.query && (req.query.organization_id || req.query.organizationId));
+    const selection = selectActiveOrganization({
+      organizationIds: scope.organizationIds,
+      tokenOrganizationId: tokenOrgId,
+      requestedOrganizationId: requestedOrg,
+      isSuperAdmin: isAdmin,
+    });
+    if (!selection.ok) {
+      return res.status(409).json({
+        success: false,
+        error: 'context_required',
+        organizationIds: selection.organizationIds,
+      });
+    }
+    let primaryOrganizationId = selection.organizationId;
+    if (
+      selection.source === 'legacy_none' &&
+      Number.isFinite(tokenOrgId) &&
+      tokenOrgId > 0
+    ) {
+      primaryOrganizationId = tokenOrgId;
+    }
+    if (primaryOrganizationId) req.user.active_organization_id = primaryOrganizationId;
 
     if (
       isSaasObserving() &&
@@ -68,9 +93,6 @@ function tenantMiddleware(options = {}) {
           `[${scope.organizationIds.join(',')}] user=${req.user.id}`,
       );
     }
-
-    // Super admin: loadUserScope retorna isAdmin true.
-    const isAdmin = scope.isAdmin === true || req.user.is_super_admin === true;
 
     req.tenant = {
       isAdmin,
@@ -98,6 +120,42 @@ function tenantMiddleware(options = {}) {
         );
       }
       return res.status(403).json({ success: false, error: 'Acesso negado ao estabelecimento.' });
+    }
+
+    let organizationStatus = null;
+    if (!isAdmin && primaryOrganizationId) {
+      try {
+        const statusRes = await pool.query(
+          `SELECT status FROM meu_backup_db.organizations WHERE id = $1`,
+          [primaryOrganizationId],
+        );
+        organizationStatus = statusRes.rows[0] && statusRes.rows[0].status;
+      } catch (err) {
+        console.error('[tenant] falha ao ler status da organização', err.message);
+        if (!closureReadAllowed(req)) {
+          return res.status(503).json({ success: false, error: 'suspension_check_failed' });
+        }
+      }
+    }
+
+    req.tenant = {
+      isAdmin,
+      organizationIds: scope.organizationIds,
+      establishmentIds: scope.establishmentIds,
+      establishmentId: requestedEst,
+      primaryOrganizationId,
+      organizationStatus,
+    };
+
+    if (
+      (organizationStatus === 'suspended' || organizationStatus === 'canceled') &&
+      !closureReadAllowed(req)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'organization_suspended',
+        status: organizationStatus,
+      });
     }
 
     return runWithRequestTenant(

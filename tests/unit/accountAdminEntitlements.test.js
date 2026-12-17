@@ -282,7 +282,7 @@ test('casa com só cardápio não herda os outros módulos do plano da organiza�
   delete process.env.SAAS_MODE;
 });
 
-test('casa sem módulo ligado não zera o contrato da organização', async () => {
+test('casa com todos os módulos desligados não herda o contrato da organização', async () => {
   process.env.SAAS_MODE = 'off';
   const { hasModule } = require('../../tenancy/entitlements');
   const pool = {
@@ -329,7 +329,7 @@ test('casa sem módulo ligado não zera o contrato da organização', async () =
     is_super_admin: false,
   });
 
-  assert.deepEqual(ent.modules, ['cardapio']);
-  assert.equal(hasModule(ent, 'cardapio'), true);
+  assert.deepEqual(ent.modules, []);
+  assert.equal(hasModule(ent, 'cardapio'), false);
   delete process.env.SAAS_MODE;
 });

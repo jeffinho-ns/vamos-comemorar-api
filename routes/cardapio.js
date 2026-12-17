@@ -47,6 +47,7 @@ const {
 
 module.exports = (pool) => {
     router.use(optionalAuth);
+    router.use(require('../commercial/publicationGate').publicationMiddleware(pool, 'cardapio'));
     router.use(tenantMiddleware());
     router.use(requireModule('cardapio'));
     router.use((req, res, next) => {

@@ -248,7 +248,7 @@ async function composeFaqReferenceReply({
   }
 
   const fallback = list
-    .map((card) => fallbackReferenceReply(card.answer, { focusWeekday }))
+    .map((card) => fallbackReferenceReply(card.answer, { focusWeekday, userText }))
     .filter(Boolean)
     .join('\n\n');
   return {

@@ -20,6 +20,7 @@ const { validateFieldsForStep, validateField } = require('../../validators/stepF
 const { sanitizeInterpretedParams } = require('./interpretedParamsSanitizer');
 const { humanizeFailure } = require('./validationFailureHumanizer');
 const { extractLocalFields, extractReservationSlotsFromMessage } = require('../../nlp/localMessageExtractor');
+const { isAffirmativeConfirmation } = require('../agent/reservationDateHint');
 const { getProfileForPrompt, refreshProfileFromSources } = require('../operationalMemory/customerOperationalProfileService');
 const {
   analyzeSentimentLead,
@@ -97,13 +98,11 @@ function extractContactName(payload) {
 }
 
 function emitInbox(app, payload) {
-  const io = app?.get?.('socketio');
-  if (io) {
-    io.to('whatsapp_inbox').emit('whatsapp_inbox_update', {
-      type: payload?.type || 'refresh',
-      wa_id: payload?.wa_id || null,
-    });
-  }
+  const { emitInboxUpdate } = require('../../security/inboxRealtime');
+  emitInboxUpdate(app?.get?.('socketio'), {
+    type: payload?.type || 'refresh',
+    establishmentId: payload?.conversation?.establishment_id || payload?.establishmentId,
+  });
 }
 
 async function activateHumanTakeover(pool, waId) {
@@ -1190,6 +1189,18 @@ async function processLegacyInboundTurn({
       ...(conversationState?.collectedFields || {}),
       ...(interpreted.params || {}),
     };
+    const guestClosedTheSummary =
+      isAffirmativeConfirmation(messageText) &&
+      conversationState &&
+      conversationState.missingFields.length === 0 &&
+      conversationState.currentStep === 'confirm_summary' &&
+      interpreted.action !== 'falar_com_humano' &&
+      interpreted.action !== 'REFUSE_MINOR';
+    if (guestClosedTheSummary) {
+      interpreted.action = 'PROCESS_RESERVATION';
+      interpreted.missing_fields = [];
+    }
+
     const canProcessReservation =
       interpreted.action === 'PROCESS_RESERVATION' &&
       (!conversationState || conversationState.missingFields.length === 0);
@@ -1356,7 +1367,7 @@ async function processLegacyInboundTurn({
           `${greet} Sua reserva tá confirmada na ${house} pra ${dateBr}${timeBr ? ' às ' + timeBr : ''}. Te espero aqui — qualquer coisa é só me chamar.`;
       }
 
-      const { getEstablishmentRules, isPracinha: isPracinhaProfile } = require('../services/establishmentRules');
+      const { getEstablishmentRules, isPracinha: isPracinhaProfile } = require('../establishmentRules');
       const estRules = await getEstablishmentRules(pool, Number(params?.establishment_id));
       const isPracinha = isPracinhaProfile(estRules);
       const partySize = Number(params?.quantidade_convidados);

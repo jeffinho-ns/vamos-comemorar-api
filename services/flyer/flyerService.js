@@ -7,13 +7,11 @@ const inbox = require('../whatsappInboxRepository');
 const outboundGateway = require('../messaging/outboundGateway');
 
 function emitInbox(app, payload) {
-  const io = app?.get?.('socketio');
-  if (io) {
-    io.to('whatsapp_inbox').emit('whatsapp_inbox_update', {
-      type: payload?.type || 'refresh',
-      wa_id: payload?.wa_id || null,
-    });
-  }
+  const { emitInboxUpdate } = require('../../security/inboxRealtime');
+  emitInboxUpdate(app?.get?.('socketio'), {
+    type: payload?.type || 'refresh',
+    establishmentId: payload?.establishmentId || payload?.establishment_id,
+  });
 }
 
 async function loadActiveFlyers(pool, establishmentId, event) {
@@ -89,7 +87,7 @@ async function sendFlyersForEvent(pool, app, { establishmentId, waId, event, res
     if (ok) sent += 1;
   }
 
-  if (sent && app) emitInbox(app, { type: 'outbound', wa_id: digits });
+  if (sent && app) emitInbox(app, { type: 'outbound', establishmentId });
   return { sent };
 }
 
@@ -141,7 +139,7 @@ async function dispatchSingleFlyer(pool, app, { flyer, waId, reservationId, even
     conversation = null;
   }
   const ok = await sendOneFlyer(pool, { flyer, conversation, digits, event, reservationId });
-  if (ok && app) emitInbox(app, { type: 'outbound', wa_id: digits });
+  if (ok && app) emitInbox(app, { type: 'outbound', establishmentId: conversation?.establishment_id });
   return ok;
 }
 
@@ -172,7 +170,7 @@ async function sendSelectedFlyers(pool, app, { flyers, waId, conversation = null
     });
     if (ok) sent += 1;
   }
-  if (sent && app) emitInbox(app, { type: 'outbound', wa_id: digits });
+  if (sent && app) emitInbox(app, { type: 'outbound', establishmentId: convo?.establishment_id });
   return { sent };
 }
 

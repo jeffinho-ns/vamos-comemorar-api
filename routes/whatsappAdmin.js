@@ -192,13 +192,15 @@ module.exports = (pool, app) => {
   }
 
   function emitInbox(payload) {
-    const io = app?.get?.('socketio');
-    if (io) {
-      io.to('whatsapp_inbox').emit('whatsapp_inbox_update', {
-        wa_id: payload?.conversation?.wa_id || payload?.wa_id || null,
-        type: payload?.type || 'refresh',
-      });
-    }
+    const { emitInboxUpdate } = require('../security/inboxRealtime');
+    emitInboxUpdate(app?.get?.('socketio'), {
+      type: payload?.type || 'refresh',
+      establishmentId:
+        payload?.establishmentId ||
+        payload?.establishment_id ||
+        payload?.conversation?.establishment_id ||
+        payload?.conversation?.establishmentId,
+    });
   }
 
   function scheduleBestEffortWhatsAppRetry(waId, text, savedMessageId) {

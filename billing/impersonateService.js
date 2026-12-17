@@ -3,8 +3,7 @@
 const jwt = require('jsonwebtoken');
 const { buildTokenPayload } = require('../tenancy/jwtClaims');
 const { logAction } = require('../middleware/actionLogger');
-
-const SECRET_KEY = process.env.JWT_SECRET || 'chave_secreta';
+const { getJwtSecret } = require('../security/jwtSecret');
 
 async function listImpersonationCandidates(pool, { organizationId, search } = {}) {
   const params = [];
@@ -69,7 +68,7 @@ async function startImpersonation(pool, adminUser, targetUserId, meta = {}) {
     impersonator_name: admin.name,
   });
 
-  const token = jwt.sign(payload, SECRET_KEY, { expiresIn: '4h' });
+  const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '4h' });
 
   await logAction(pool, {
     userId: admin.id,
@@ -123,7 +122,7 @@ async function endImpersonation(pool, currentUser, meta = {}) {
   const admin = adminRes.rows[0];
 
   const payload = await buildTokenPayload(pool, admin);
-  const token = jwt.sign(payload, SECRET_KEY, { expiresIn: '7d' });
+  const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
 
   await logAction(pool, {
     userId: admin.id,

@@ -159,6 +159,7 @@ async function loadUserScopeUncached(pool, user) {
   const scopedUser = email ? { ...user, email } : user;
 
   // 1) Tenta o modelo novo (memberships) — inclusive account_admin com users.role = admin
+  let inactiveMembership = false;
   try {
     const { rows } = await pool.query(
       `SELECT DISTINCT m.organization_id, m.establishment_id,
@@ -168,6 +169,13 @@ async function loadUserScopeUncached(pool, user) {
         WHERE m.user_id = $1 AND m.is_active = TRUE`,
       [user.id],
     );
+    if (rows.length === 0) {
+      const anyMembership = await pool.query(
+        `SELECT 1 FROM meu_backup_db.memberships WHERE user_id = $1 LIMIT 1`,
+        [user.id],
+      );
+      inactiveMembership = anyMembership.rows.length > 0;
+    }
     if (rows.length > 0) {
       const organizationIds = [...new Set(rows.map((r) => Number(r.organization_id)).filter(Boolean))];
       const establishmentIds = [];
@@ -228,6 +236,11 @@ async function loadUserScopeUncached(pool, user) {
   }
 
   if (organizationIds.length > 0 || establishmentIds.length > 0) {
+    return finishScope(pool, scopedUser, organizationIds, establishmentIds);
+  }
+
+  // Membership desativado não volta pelo organization_id gravado em users.
+  if (inactiveMembership) {
     return finishScope(pool, scopedUser, organizationIds, establishmentIds);
   }
 

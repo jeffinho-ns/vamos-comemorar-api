@@ -6,6 +6,7 @@ const {
   OBSERVATIONS_STEP,
 } = require('../services/stateManager/conversationSteps');
 const { parseReservationFieldsFromUserText } = require('../services/agent/reservationFunnel');
+const { isAffirmativeConfirmation } = require('../services/agent/reservationDateHint');
 
 function extractReservationSlotsFromMessage(messageText) {
   const fields = {};
@@ -55,7 +56,9 @@ function extractLocalFields({ messageText, currentStep, collectedFields = {} }) 
   let needsLlm = true;
 
   if (currentStep === OBSERVATIONS_STEP) {
-    fields.reservation_notes = parseObservationsFromMessage(messageText);
+    fields.reservation_notes = isAffirmativeConfirmation(messageText)
+      ? ''
+      : parseObservationsFromMessage(messageText);
     return {
       fields,
       confidence: 'high',

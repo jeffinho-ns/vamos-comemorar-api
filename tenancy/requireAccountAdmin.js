@@ -45,7 +45,20 @@ function requireAccountAdmin() {
     if (!orgId) {
       try {
         const scope = await loadUserScope(pool, req.user);
-        orgId = scope.organizationIds[0] ?? null;
+        const { selectActiveOrganization } = require('./activeOrganization');
+        const selection = selectActiveOrganization({
+          organizationIds: scope.organizationIds,
+          tokenOrganizationId: req.user.organization_id,
+          requestedOrganizationId: req.user.active_organization_id,
+        });
+        if (!selection.ok) {
+          return res.status(409).json({
+            success: false,
+            error: 'context_required',
+            organizationIds: selection.organizationIds,
+          });
+        }
+        orgId = selection.organizationId;
       } catch (err) {
         console.error('[requireAccountAdmin]', err.message);
         if (!isSaasEnforced()) return next();

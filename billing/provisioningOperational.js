@@ -224,7 +224,7 @@ async function mergeEstablishmentOperationalConfig(client, establishmentId, { sl
 /**
  * Cria establishment canônico + place/bar operacionais + área/mesas + FAQ mínimo.
  */
-async function provisionOperationalEstablishment(client, { org, slug, establishmentName }) {
+async function provisionOperationalEstablishment(client, { org, slug, establishmentName, skipOperationalSeeds = false }) {
   const estName = establishmentName || org.name;
 
   const estIns = await client.query(
@@ -250,12 +250,17 @@ async function provisionOperationalEstablishment(client, { org, slug, establishm
   await seedEstablishmentConfig(client, establishmentId, slug);
   await mergeEstablishmentOperationalConfig(client, establishmentId, { slug, barId });
 
-  const { areaId, areaName } = await seedStarterAreaAndTables(client, {
-    establishmentName: estName,
-    organizationId: org.id,
-  });
-
-  await seedStarterFaqs(client, placeId, org.id);
+  let areaId = null;
+  let areaName = null;
+  if (!skipOperationalSeeds) {
+    const seeded = await seedStarterAreaAndTables(client, {
+      establishmentName: estName,
+      organizationId: org.id,
+    });
+    areaId = seeded.areaId;
+    areaName = seeded.areaName;
+    await seedStarterFaqs(client, placeId, org.id);
+  }
 
   return {
     establishmentId,

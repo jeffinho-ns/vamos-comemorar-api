@@ -1,0 +1,30 @@
+name: API SaaS CI
+
+on:
+  push:
+    branches: ["saas-fase-3"]
+  pull_request:
+    branches: ["master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run existing API regression suite
+        run: npm test
+      - name: Run SaaS commercial unit tests
+        run: node --test tests/unit/commercial*.test.js tests/unit/mercadoPagoSubscription.test.js tests/unit/phase15Hardening.test.js
