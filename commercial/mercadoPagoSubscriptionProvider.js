@@ -77,6 +77,15 @@ function assertSandboxReady() {
 }
 
 /**
+ * Porta do checkout: produção passa pela autorização explícita de produção;
+ * qualquer outro ambiente mantém exatamente as regras do sandbox.
+ */
+function assertCheckoutReady() {
+  if (saasCredentials().environment === 'production') return assertProviderReady();
+  return assertSandboxReady();
+}
+
+/**
  * Assinatura sem plano fixo. O valor vem da cotação, em reais só na borda do fornecedor.
  * Não envia card_token_id: o checkout hospedado devolve init_point quando o sandbox estiver autorizado.
  */
@@ -359,6 +368,7 @@ module.exports = {
   verifyWebhookSignature,
   assertSandboxReady,
   assertProviderReady,
+  assertCheckoutReady,
   saasCredentials,
   sandboxPayerEmail,
   resolvePayerEmail,

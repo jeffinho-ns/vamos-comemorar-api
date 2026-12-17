@@ -15,7 +15,7 @@ const {
   validPassword,
   signSession,
   issueToken,
-  rememberMail,
+  dispatchMail,
   readOutbox,
   readSession,
 } = require('./commercialMail');
@@ -24,6 +24,19 @@ function refuse(status, code) {
   const error = new Error(code);
   error.status = status;
   throw error;
+}
+
+/**
+ * Emite o código e entrega por e-mail. Falha de entrega não derruba o cadastro:
+ * fica registrada no log com a conta, e um novo pedido reenvia o código.
+ */
+async function sendJourneyMail(pool, accountId, email, purpose) {
+  const token = await issueToken(pool, accountId, purpose);
+  const result = await dispatchMail({ to: email, purpose, token });
+  if (!result.delivered && result.reason !== 'demonstracao') {
+    console.error('[commercial] e-mail da jornada não entregue', { accountId, purpose, reason: result.reason });
+  }
+  return result;
 }
 
 async function setStatus(client, draft, next) {
@@ -88,10 +101,15 @@ async function signup(pool, input) {
   assertPilotEmail(email);
 
   const existing = await pool.query(
-    `SELECT id FROM meu_backup_db.commercial_accounts WHERE email = $1`,
+    `SELECT id, email_verified_at FROM meu_backup_db.commercial_accounts WHERE email = $1`,
     [email],
   );
   if (existing.rows.length) {
+    // Conta ainda não verificada: reenvia o código para quem perdeu o primeiro e-mail.
+    // A resposta é idêntica nos dois casos para não revelar se o e-mail já existe.
+    if (!existing.rows[0].email_verified_at) {
+      await sendJourneyMail(pool, existing.rows[0].id, email, 'verify');
+    }
     return { ok: true, message: 'Se o e-mail puder receber o cadastro, enviamos a verificação.', next: 'email_pending' };
   }
 
@@ -117,8 +135,7 @@ async function signup(pool, input) {
       );
     }
     await client.query('COMMIT');
-    const token = await issueToken(pool, account.rows[0].id, 'verify');
-    rememberMail({ to: email, purpose: 'verify', token });
+    await sendJourneyMail(pool, account.rows[0].id, email, 'verify');
     return { ok: true, message: 'Se o e-mail puder receber o cadastro, enviamos a verificação.', next: 'email_pending' };
   } catch (error) {
     await client.query('ROLLBACK');
@@ -204,8 +221,7 @@ async function requestReset(pool, email) {
     [String(email || '').trim().toLowerCase()],
   );
   if (found.rows[0]) {
-    const token = await issueToken(pool, found.rows[0].id, 'reset');
-    rememberMail({ to: found.rows[0].email, purpose: 'reset', token });
+    await sendJourneyMail(pool, found.rows[0].id, found.rows[0].email, 'reset');
   }
   return { ok: true, message: 'Se a conta existir, enviamos as instruções.' };
 }

@@ -10,6 +10,8 @@ const { completeStep } = require('../commercial/onboardingCore');
 const { setPublished } = require('../commercial/selfServicePublication');
 const { issueOperationalSession } = require('../commercial/operationalIdentity');
 const { mountBilling } = require('./commercialBilling');
+const { setMailTransport } = require('../commercial/commercialMail');
+const { deliverCommercialMail } = require('../services/commercialMailDelivery');
 const {
   isCommercialMockGatewayEnabled,
   isMercadoPagoSandboxEnabled,
@@ -73,6 +75,7 @@ function draftCredentials(req) {
 module.exports = function commercialPortal(pool) {
   const router = express.Router();
   const account = requireAccount(pool);
+  setMailTransport(deliverCommercialMail);
 
   router.use((req, res, next) => {
     res.setHeader('x-correlation-id', req.headers['x-correlation-id'] || crypto.randomBytes(8).toString('hex'));
@@ -177,9 +180,9 @@ module.exports = function commercialPortal(pool) {
 
   router.post('/drafts/:publicId/preview', async (req, res, next) => {
     try {
-      if (!isCommercialDemoEnabled()) return res.status(404).json({ error: 'not_found' });
       const draft = await journey.loadDraft(pool, req.params.publicId, draftCredentials(req).secret);
-      const priced = await journey.priceSelection(pool, draft.selection, 'demonstration');
+      const mode = isCommercialDemoEnabled() ? 'demonstration' : 'contract';
+      const priced = await journey.priceSelection(pool, draft.selection, mode);
       return res.json({ ...priced, ignoredClientTotal: req.body && req.body.totalCents, activatesModules: false });
     } catch (error) { return next(error); }
   });

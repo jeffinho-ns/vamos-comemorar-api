@@ -12,7 +12,7 @@ const {
   isCommercialDemoEnabled,
 } = require('../commercial/flags');
 const billing = require('../commercial/billingCore');
-const { verifyWebhookSignature, assertSandboxReady } = require('../commercial/mercadoPagoSubscriptionProvider');
+const { verifyWebhookSignature, assertCheckoutReady } = require('../commercial/mercadoPagoSubscriptionProvider');
 const { reconcileMercadoPago, reconcileKnownPayment } = require('../commercial/mercadoPagoReconcile');
 const { financeForAccount } = require('../commercial/billingCore');
 
@@ -136,7 +136,7 @@ function mountBilling(router, { pool, account }) {
       const result = await billing.markReturned(pool, req.commercialAccountId, req.params.publicId);
       if (result.provider !== 'mercadopago') return res.json(result);
       try {
-        assertSandboxReady();
+        assertCheckoutReady();
       } catch (_error) {
         return res.json({ status: result.status, confirmed: false });
       }

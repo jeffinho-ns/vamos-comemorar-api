@@ -19,7 +19,7 @@ module.exports = {
       credentials: true,
       maxAge: 86400,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Content-Length']
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Content-Length', 'X-Draft-Id', 'X-Draft-Secret', 'Idempotency-Key']
     }
   },
 

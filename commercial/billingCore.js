@@ -5,7 +5,7 @@ const { assertPilotEmail, isNewSalesPaused } = require('./flags');
 const { priceSelection } = require('./quoteBuilder');
 const { now } = require('./billingClock');
 const MockPaymentProvider = require('./mockPaymentProvider');
-const { MercadoPagoSubscriptionProvider, assertSandboxReady } = require('./mercadoPagoSubscriptionProvider');
+const { MercadoPagoSubscriptionProvider, assertCheckoutReady } = require('./mercadoPagoSubscriptionProvider');
 
 function refuse(status, code) {
   const error = new Error(code);
@@ -63,7 +63,7 @@ async function repairProviderLink(pool, checkout, providerName) {
 async function openCheckout(pool, input) {
   const { draft, accountId, providerName, idempotencyKey, simulateTimeout, payerEmail, backUrl, failPersistRemote } = input;
   if (Number(draft.account_id) !== Number(accountId)) refuse(404, 'rascunho_nao_encontrado');
-  if (providerName === 'mercadopago') assertSandboxReady();
+  if (providerName === 'mercadopago') assertCheckoutReady();
   const client = await pool.connect();
   let checkoutRow = null;
   let subscriptionPublicId = null;

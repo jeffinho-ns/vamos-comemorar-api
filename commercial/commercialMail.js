@@ -74,6 +74,21 @@ function readOutbox(email) {
   return outbox.filter((item) => item.to === String(email || '').trim().toLowerCase());
 }
 
+let mailTransport = null;
+
+/**
+ * O núcleo comercial não importa provedor de e-mail. Quem monta as rotas injeta o transporte.
+ */
+function setMailTransport(transport) {
+  mailTransport = typeof transport === 'function' ? transport : null;
+}
+
+async function dispatchMail(message) {
+  rememberMail(message);
+  if (!mailTransport) return { delivered: false, reason: 'sem_transporte' };
+  return mailTransport(message);
+}
+
 module.exports = {
   hashSecret,
   validEmail,
@@ -84,4 +99,6 @@ module.exports = {
   issueToken,
   rememberMail,
   readOutbox,
+  setMailTransport,
+  dispatchMail,
 };
