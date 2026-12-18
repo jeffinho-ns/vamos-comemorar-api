@@ -1845,8 +1845,22 @@ module.exports = (pool) => {
         return;
       }
 
+      // Alterar somente o status de uma reserva existente não cria nova ocupação.
+      // A capacidade já foi considerada quando a reserva foi criada; revalidar aqui
+      // pode contar a mesma reserva novamente e impedir uma confirmação operacional.
+      // Revalidar somente quando a operação também altera dados que mudam a ocupação.
+      const hasCapacityRelevantChange = [
+        area_id,
+        reservation_date,
+        number_of_people,
+        area_display_name,
+        table_number,
+      ].some((value) => value !== undefined);
+
       // Bloqueio de capacidade por área (Camarote / Área VIP / Rooftop) ao confirmar
+      // permanece ativo quando a operação altera área, data, quantidade ou mesa.
       if (
+        hasCapacityRelevantChange &&
         status !== undefined &&
         isConfirmingStatus(status) &&
         !isConfirmingStatus(existingReservation.status)
