@@ -71,6 +71,10 @@ async function lastMessages(pool, conversationId) {
   return result.rows || [];
 }
 
+function isAwaitingCustomerResponse(messages = []) {
+  return !messages.length || messages[0]?.direction !== 'outbound';
+}
+
 function alreadySentInterval(messages, minutes) {
   const intent = `CONVO_FOLLOWUP_${minutes}`;
   return (messages || []).some((row) => String(row.intent || '') === intent);
@@ -151,7 +155,7 @@ async function processConversationFollowUpBatch(pool, app) {
       // Follow-up só pode sair quando a última mensagem é outbound. Se o cliente
       // acabou de responder, ele aguarda a IA/equipe; não substituímos essa resposta
       // pendente por uma mensagem genérica de retomada.
-      if (!messages.length || messages[0]?.direction !== 'outbound') continue;
+      if (isAwaitingCustomerResponse(messages)) continue;
       const memory = await getMemory(pool, conversation.id).catch(() => ({ workingState: {} }));
       if (shouldSkipConversationFollowUp({ messages, workingState: { ...(memory?.workingState || {}), establishment_id: establishmentId } })) {
         continue;
@@ -219,4 +223,5 @@ module.exports = {
   pickCategory,
   buildFollowUpText,
   shouldSkipConversationFollowUp,
+  isAwaitingCustomerResponse,
 };
