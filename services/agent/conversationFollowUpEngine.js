@@ -61,10 +61,10 @@ async function listHousesWithFollowUp(pool) {
 
 async function lastMessages(pool, conversationId) {
   const result = await pool.query(
-    `SELECT direction, body, intent, created_at
+    `SELECT id, direction, body, intent, created_at
        FROM whatsapp_messages
       WHERE conversation_id = $1
-      ORDER BY created_at DESC
+      ORDER BY created_at DESC, id DESC
       LIMIT 12`,
     [conversationId]
   );
@@ -148,6 +148,10 @@ async function processConversationFollowUpBatch(pool, app) {
       scanned += 1;
       try {
       const messages = await lastMessages(pool, conversation.id);
+      // Follow-up só pode sair quando a última mensagem é outbound. Se o cliente
+      // acabou de responder, ele aguarda a IA/equipe; não substituímos essa resposta
+      // pendente por uma mensagem genérica de retomada.
+      if (!messages.length || messages[0]?.direction !== 'outbound') continue;
       const memory = await getMemory(pool, conversation.id).catch(() => ({ workingState: {} }));
       if (shouldSkipConversationFollowUp({ messages, workingState: { ...(memory?.workingState || {}), establishment_id: establishmentId } })) {
         continue;
