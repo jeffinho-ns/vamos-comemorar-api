@@ -12,11 +12,11 @@ const {
 const { isInstagramWaId } = require('../instagram/instagramIdentity');
 
 const CATEGORY_HINTS = [
-  { key: 'reservas', test: (text) => looksLikeReservationIntent(text) || /\breserv/i.test(text) },
-  { key: 'cardapio', test: (text) => /\b(card[aá]pio|menu|drink|comer)\b/i.test(text) },
-  { key: 'eventos', test: (text) => /\b(evento|programa[cç][aã]o|dj|show)\b/i.test(text) },
-  { key: 'fila', test: (text) => /\b(fila|lista de espera|espera)\b/i.test(text) },
-  { key: 'saudacoes', test: (text) => /^(oi|ol[aá]|boa (noite|tarde|dia))\b/i.test(text) },
+  { key: 'reservas', test: (text) => looksLikeReservationIntent(text) || /\\breserv/i.test(text) },
+  { key: 'cardapio', test: (text) => /\\b(card[aá]pio|menu|drink|comer)\\b/i.test(text) },
+  { key: 'eventos', test: (text) => /\\b(evento|programa[cç][aã]o|dj|show)\\b/i.test(text) },
+  { key: 'fila', test: (text) => /\\b(fila|lista de espera|espera)\\b/i.test(text) },
+  { key: 'saudacoes', test: (text) => /^(oi|ol[aá]|boa (noite|tarde|dia))\\b/i.test(text) },
   { key: 'informacoes', test: () => true },
 ];
 
@@ -75,6 +75,19 @@ function isAwaitingCustomerResponse(messages = []) {
   return !messages.length || messages[0]?.direction !== 'outbound';
 }
 
+// A mesma conversa recebe no máximo um follow-up por mensagem inbound do cliente.
+// Os intervalos configurados continuam definindo o primeiro momento elegível;
+// evitar vários lembretes iguais na mesma pausa impede spam e mensagens redundantes.
+function hasFollowUpSinceLatestInbound(messages = []) {
+  for (const row of messages || []) {
+    if (row?.direction === 'inbound') return false;
+    if (row?.direction === 'outbound' && String(row.intent || '').startsWith('CONVO_FOLLOWUP_')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function alreadySentInterval(messages, minutes) {
   const intent = `CONVO_FOLLOWUP_${minutes}`;
   return (messages || []).some((row) => String(row.intent || '') === intent);
@@ -98,20 +111,20 @@ function hasCreatedReservationIntent(messages = []) {
 function conversationWaId(waId) {
   const raw = String(waId || '').trim();
   if (!raw) return '';
-  return isInstagramWaId(raw) ? raw : raw.replace(/\D/g, '');
+  return isInstagramWaId(raw) ? raw : raw.replace(/\\D/g, '');
 }
 
 function shouldSkipConversationFollowUp({ messages = [], workingState = {} } = {}) {
   // A pendência da casa não é inatividade do cliente.
   const latest = messages.find((row) => row?.direction === 'outbound' &&
     !String(row.intent || '').startsWith('CONVO_FOLLOWUP_'));
-  const reply = String(latest?.body || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const reply = String(latest?.body || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
   const user = String(messages.find((row) => row?.direction === 'inbound')?.body || '')
-    .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    .toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
   if (Number(workingState.establishment_id) === 8 &&
-      (latest?.intent === 'PROGRAM_CONFIRMATION_PENDING' || /\b(?:aguardo|estou esperando|to esperando)\b.{0,80}\b(?:confirmacao|confirmar|programacao|retorno)\b/.test(user) ||
-       /\b(?:vou|preciso|deixa eu|ainda preciso)\b.{0,60}\bconfirmar\b.{0,60}\b(?:equipe|programacao)\b/.test(reply) ||
-       /\b(?:programacao|confirmacao)\b.{0,80}\b(?:sem confirmacao|nao confirmada|precisa vir do atendimento)\b/.test(reply))) return true;
+      (latest?.intent === 'PROGRAM_CONFIRMATION_PENDING' || /\\b(?:aguardo|estou esperando|to esperando)\\b.{0,80}\\b(?:confirmacao|confirmar|programacao|retorno)\\b/.test(user) ||
+       /\\b(?:vou|preciso|deixa eu|ainda preciso)\\b.{0,60}\\bconfirmar\\b.{0,60}\\b(?:equipe|programacao)\\b/.test(reply) ||
+       /\\b(?:programacao|confirmacao)\\b.{0,80}\\b(?:sem confirmacao|nao confirmada|precisa vir do atendimento)\\b/.test(reply))) return true;
   if (reservationAlreadyCreated(workingState)) return true;
   if (hasCreatedReservationIntent(messages)) return true;
   if (lastAssistantClosedReservation(outboundToHistory(messages))) return true;
@@ -156,6 +169,8 @@ async function processConversationFollowUpBatch(pool, app) {
       // acabou de responder, ele aguarda a IA/equipe; não substituímos essa resposta
       // pendente por uma mensagem genérica de retomada.
       if (isAwaitingCustomerResponse(messages)) continue;
+      // Não repetimos lembretes enquanto o cliente não enviar uma nova mensagem.
+      if (hasFollowUpSinceLatestInbound(messages)) continue;
       const memory = await getMemory(pool, conversation.id).catch(() => ({ workingState: {} }));
       if (shouldSkipConversationFollowUp({ messages, workingState: { ...(memory?.workingState || {}), establishment_id: establishmentId } })) {
         continue;
@@ -167,7 +182,7 @@ async function processConversationFollowUpBatch(pool, app) {
 
       const lastOut = messages.find((row) => row.direction === 'outbound');
       if (lastOut && new Date(lastOut.created_at) > new Date(lastUser.created_at)) {
-        const alreadyWaiting = (Date.now() - new Date(lastOut.created_at).getTime()) / 60000;
+        const alreadyWaiting = (Date.now() - new Date(lastOut.created_at)) / 60000;
         if (alreadyWaiting < intervals[0]) continue;
       }
 
@@ -224,4 +239,5 @@ module.exports = {
   buildFollowUpText,
   shouldSkipConversationFollowUp,
   isAwaitingCustomerResponse,
+  hasFollowUpSinceLatestInbound,
 };
