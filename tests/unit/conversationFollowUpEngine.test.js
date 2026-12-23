@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   shouldSkipConversationFollowUp,
+  isAwaitingCustomerResponse,
   pickCategory,
   buildFollowUpText,
 } = require('../../services/agent/conversationFollowUpEngine');
@@ -74,4 +75,19 @@ test('instrução de reserva só vale enquanto o funil está aberto', () => {
     }),
     true
   );
+});
+
+
+test('não agenda follow-up quando a última mensagem é do cliente', () => {
+  assert.equal(isAwaitingCustomerResponse([
+    { direction: 'inbound', body: 'Oi, quero saber o valor', created_at: new Date() },
+    { direction: 'outbound', body: 'Claro, te explico', created_at: new Date(Date.now() - 3600000) },
+  ]), true);
+});
+
+test('permite follow-up somente após mensagem outbound mais recente', () => {
+  assert.equal(isAwaitingCustomerResponse([
+    { direction: 'outbound', body: 'Posso ajudar em algo mais?', created_at: new Date() },
+    { direction: 'inbound', body: 'Oi', created_at: new Date(Date.now() - 3600000) },
+  ]), false);
 });
