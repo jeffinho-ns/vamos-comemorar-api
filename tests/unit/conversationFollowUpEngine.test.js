@@ -91,3 +91,30 @@ test('permite follow-up somente após mensagem outbound mais recente', () => {
     { direction: 'inbound', body: 'Oi', created_at: new Date(Date.now() - 3600000) },
   ]), false);
 });
+
+
+test('bloqueia follow-up quando já existe lembrete após a última mensagem do cliente', () => {
+  const { hasFollowUpSinceLatestInbound } = require('../../services/agent/conversationFollowUpEngine');
+  assert.equal(hasFollowUpSinceLatestInbound([
+    { direction: 'outbound', intent: 'CONVO_FOLLOWUP_10' },
+    { direction: 'outbound', intent: 'AGENT_REPLY' },
+    { direction: 'inbound', intent: null },
+  ]), true);
+});
+
+test('permite novo follow-up depois de uma nova mensagem do cliente', () => {
+  const { hasFollowUpSinceLatestInbound } = require('../../services/agent/conversationFollowUpEngine');
+  assert.equal(hasFollowUpSinceLatestInbound([
+    { direction: 'outbound', intent: 'AGENT_REPLY' },
+    { direction: 'inbound', intent: null },
+    { direction: 'outbound', intent: 'CONVO_FOLLOWUP_10' },
+  ]), false);
+});
+
+test('não bloqueia o primeiro follow-up do turno atual', () => {
+  const { hasFollowUpSinceLatestInbound } = require('../../services/agent/conversationFollowUpEngine');
+  assert.equal(hasFollowUpSinceLatestInbound([
+    { direction: 'outbound', intent: 'AGENT_REPLY' },
+    { direction: 'inbound', intent: null },
+  ]), false);
+});
