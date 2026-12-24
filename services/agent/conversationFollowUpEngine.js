@@ -75,6 +75,19 @@ function isAwaitingCustomerResponse(messages = []) {
   return !messages.length || messages[0]?.direction !== 'outbound';
 }
 
+// A mesma conversa recebe no máximo um follow-up por mensagem inbound do cliente.
+// Os intervalos configurados continuam definindo o primeiro momento elegível;
+// evitar vários lembretes iguais na mesma pausa impede spam e mensagens redundantes.
+function hasFollowUpSinceLatestInbound(messages = []) {
+  for (const row of messages || []) {
+    if (row?.direction === 'inbound') return false;
+    if (row?.direction === 'outbound' && String(row.intent || '').startsWith('CONVO_FOLLOWUP_')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function alreadySentInterval(messages, minutes) {
   const intent = `CONVO_FOLLOWUP_${minutes}`;
   return (messages || []).some((row) => String(row.intent || '') === intent);
@@ -156,6 +169,8 @@ async function processConversationFollowUpBatch(pool, app) {
       // acabou de responder, ele aguarda a IA/equipe; não substituímos essa resposta
       // pendente por uma mensagem genérica de retomada.
       if (isAwaitingCustomerResponse(messages)) continue;
+      // Não repetimos lembretes enquanto o cliente não enviar uma nova mensagem.
+      if (hasFollowUpSinceLatestInbound(messages)) continue;
       const memory = await getMemory(pool, conversation.id).catch(() => ({ workingState: {} }));
       if (shouldSkipConversationFollowUp({ messages, workingState: { ...(memory?.workingState || {}), establishment_id: establishmentId } })) {
         continue;
@@ -167,7 +182,7 @@ async function processConversationFollowUpBatch(pool, app) {
 
       const lastOut = messages.find((row) => row.direction === 'outbound');
       if (lastOut && new Date(lastOut.created_at) > new Date(lastUser.created_at)) {
-        const alreadyWaiting = (Date.now() - new Date(lastOut.created_at).getTime()) / 60000;
+        const alreadyWaiting = (Date.now() - new Date(lastOut.created_at)) / 60000;
         if (alreadyWaiting < intervals[0]) continue;
       }
 
@@ -224,4 +239,5 @@ module.exports = {
   buildFollowUpText,
   shouldSkipConversationFollowUp,
   isAwaitingCustomerResponse,
+  hasFollowUpSinceLatestInbound,
 };

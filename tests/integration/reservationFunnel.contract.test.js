@@ -5,6 +5,23 @@ const express = require('express');
 const http = require('http');
 const { createFunnelMemoryPool } = require('../helpers/funnelMemoryPool');
 
+function getFutureReservationDate(daysAhead = 7) {
+  const date = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return {
+    iso: `${values.year}-${values.month}-${values.day}`,
+    br: `${values.day}/${values.month}/${values.year}`,
+  };
+}
+
+const FUTURE_RESERVATION_DATE = getFutureReservationDate();
+
 const STEP_RESPONSES = [
   {
     action: 'COLLECT_DATA',
@@ -14,7 +31,7 @@ const STEP_RESPONSES = [
   },
   {
     action: 'COLLECT_DATA',
-    params: { reservation_date: '2026-12-20' },
+    params: { reservation_date: FUTURE_RESERVATION_DATE.iso },
     missing_fields: ['reservation_time', 'quantidade_convidados', 'area_id', 'client_name', 'client_email', 'data_nascimento'],
     suggested_reply: 'Qual horário você prefere?',
   },
@@ -198,7 +215,7 @@ test('funil principal avança de greeting até completed sem OpenAI real', async
         client_email: 'maria@example.com',
         establishment_id: 1,
         establishment_name: 'Estabelecimento Teste',
-        reservation_date: '2026-12-20',
+        reservation_date: FUTURE_RESERVATION_DATE.iso,
         reservation_time: '20:30:00',
       },
     },
@@ -232,7 +249,7 @@ test('funil principal avança de greeting até completed sem OpenAI real', async
     const userMessages = [
       'oi',
       'estabelecimento 1',
-      '20/12/2026',
+      FUTURE_RESERVATION_DATE.br,
       '20:30',
       '4 pessoas',
       'salão',
