@@ -2,24 +2,11 @@
 BEGIN TRANSACTION READ ONLY;
 SET LOCAL search_path TO meu_backup_db, public;
 
--- Parse both native JSON arrays and legacy JSON serialized as text.
--- Malformed values are reported, not silently imported.
-CREATE OR REPLACE FUNCTION pg_temp.media_audit_array(value jsonb)
-RETURNS jsonb LANGUAGE plpgsql AS $$
-BEGIN
-  IF jsonb_typeof(value) = 'string' THEN
-    value := (value #>> '{}')::jsonb;
-  END IF;
-  IF jsonb_typeof(value) = 'array' THEN RETURN value; END IF;
-  IF value IS NULL OR value = 'null'::jsonb THEN RETURN '[]'::jsonb; END IF;
-  RETURN NULL;
-EXCEPTION WHEN others THEN RETURN NULL;
-END;
-$$;
-
+-- Native arrays are expanded. Serialized text is flagged for a separate parser.
 WITH bar_arrays AS (
   SELECT b.id AS source_id, b.id AS legacy_id, v.source, v.raw,
-         pg_temp.media_audit_array(v.raw) AS parsed
+         CASE WHEN jsonb_typeof(v.raw) = 'array' THEN v.raw
+              WHEN v.raw IS NULL OR v.raw = 'null'::jsonb THEN '[]'::jsonb END AS parsed
   FROM bars b
   CROSS JOIN LATERAL (VALUES
     ('bar_carousel', to_jsonb(b)->'coverimages'),
@@ -34,7 +21,8 @@ WITH bar_arrays AS (
          WHEN jsonb_typeof(item) = 'object' AND nullif(trim(item->>'url'),'') IS NULL THEN 'invalid_entry' END AS issue
   FROM bar_arrays CROSS JOIN LATERAL jsonb_array_elements(parsed) item
   UNION ALL
-  SELECT source_id, legacy_id, 'bar', source, NULL, 'invalid_array'
+  SELECT source_id, legacy_id, 'bar', source, raw #>> '{}',
+    CASE WHEN jsonb_typeof(raw) = 'string' THEN 'serialized_array_requires_parse' ELSE 'invalid_array' END
   FROM bar_arrays WHERE parsed IS NULL
   UNION ALL
   SELECT e.id, e.id_place, 'operational', v.source, v.ref, NULL
