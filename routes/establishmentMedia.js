@@ -64,6 +64,24 @@ module.exports = function establishmentMediaRouter(pool) {
     };
   }
 
+  // Resolve only an explicit legacy bar mapping; never guess by numeric equality.
+  router.get('/cardapio-bars/:barId/establishment', async (req, res) => {
+    try {
+      const barId = Number(req.params.barId);
+      if (!Number.isSafeInteger(barId) || barId <= 0 || barId > 2147483647) return res.sendStatus(400);
+      const result = await pool.query(
+        'SELECT id FROM meu_backup_db.establishments WHERE legacy_bar_id = $1 LIMIT 2',
+        [barId]
+      );
+      if (result.rows.length !== 1) return res.sendStatus(404);
+      req.params.establishmentId = String(result.rows[0].id);
+      return authorize(false)(req, res, () => res.json({ establishmentId: req.mediaHouse.id }));
+    } catch (err) {
+      console.error('[media] bar mapping failed', err.message);
+      return res.sendStatus(503);
+    }
+  });
+
   const serialize = asset => ({ ...asset, url: '/public/images/' + encodeURIComponent(asset.storage_path) });
 
   router.get(route, authorize(false), async (req, res) => {
