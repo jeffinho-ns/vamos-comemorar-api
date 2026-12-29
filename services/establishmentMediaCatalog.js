@@ -12,12 +12,10 @@ async function resolveMediaEstablishment(pool, req, rawId) {
   if (!id || !req.user || !req.tenant) return null;
   const tenant = req.tenant;
   if (!tenant.isAdmin) {
-    if (!Array.isArray(tenant.establishmentIds) ||
-        !tenant.establishmentIds.map(Number).includes(id)) return null;
     if (!positiveId(tenant.primaryOrganizationId)) return null;
   }
   const result = await pool.query(
-    'SELECT id, organization_id FROM meu_backup_db.establishments WHERE id = $1',
+    'SELECT id, organization_id, legacy_place_id, legacy_bar_id FROM meu_backup_db.establishments WHERE id = $1',
     [id]
   );
   const establishment = result.rows[0];
@@ -26,6 +24,13 @@ async function resolveMediaEstablishment(pool, req, rawId) {
       (Number(establishment.organization_id) !== Number(tenant.primaryOrganizationId) ||
        !Array.isArray(tenant.organizationIds) ||
        !tenant.organizationIds.map(Number).includes(Number(establishment.organization_id)))) return null;
+  if (!tenant.isAdmin) {
+    // tenantScope returns operational IDs, not canonical IDs.
+    const operationalId = positiveId(establishment.legacy_place_id) ||
+      positiveId(establishment.legacy_bar_id) || id;
+    if (!Array.isArray(tenant.establishmentIds) ||
+        !tenant.establishmentIds.map(Number).includes(operationalId)) return null;
+  }
   return establishment;
 }
 
