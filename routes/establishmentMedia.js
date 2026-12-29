@@ -64,6 +64,28 @@ module.exports = function establishmentMediaRouter(pool) {
     };
   }
 
+  // Return only houses authorized by the same policy as the asset endpoints.
+  router.get('/establishments', async (req, res) => {
+    try {
+      const result = await pool.query(
+        'SELECT id, name FROM meu_backup_db.establishments WHERE ($1::boolean OR organization_id = $2) ORDER BY name, id',
+        [req.user.is_super_admin === true, req.tenant?.primaryOrganizationId || null]
+      );
+      const houses = [];
+      for (const row of result.rows) {
+        let status = 200;
+        const probe = { ...req, params: { establishmentId: String(row.id) } };
+        const response = { sendStatus(code) { status = code; } };
+        await authorize(false)(probe, response, () => { houses.push({ id: row.id, name: row.name }); });
+        if (status === 503) return res.sendStatus(503);
+      }
+      return res.json({ establishments: houses });
+    } catch (err) {
+      console.error('[media] establishment list failed', err.message);
+      return res.sendStatus(503);
+    }
+  });
+
   // Resolve only an explicit legacy bar mapping; never guess by numeric equality.
   router.get('/cardapio-bars/:barId/establishment', async (req, res) => {
     try {
