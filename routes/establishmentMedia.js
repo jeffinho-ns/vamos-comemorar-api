@@ -26,10 +26,12 @@ module.exports = function establishmentMediaRouter(pool) {
       try {
         const house = await resolveMediaEstablishment(pool, req, req.params.establishmentId);
         if (!house) return res.sendStatus(404);
+        const moduleKey = req.query.module || 'cardapio';
+        if (!['cardapio', 'eventos'].includes(moduleKey)) return res.sendStatus(400);
         if (req.user.is_super_admin !== true) {
           const ent = await applySelfServiceEnforcement(pool, await resolveEntitlements(pool, req.user));
-          if (!hasModule(ent, 'cardapio') || Number(ent.organizationId) !== Number(house.organization_id)) return res.sendStatus(403);
-          const permission = write ? 'cardapio:update' : 'cardapio:read';
+          if (!hasModule(ent, moduleKey) || Number(ent.organizationId) !== Number(house.organization_id)) return res.sendStatus(403);
+          const permission = moduleKey + (write ? ':update' : ':read');
           const result = await pool.query(
             `SELECT EXISTS (
                 SELECT 1 FROM meu_backup_db.memberships m
@@ -41,19 +43,22 @@ module.exports = function establishmentMediaRouter(pool) {
               ) OR EXISTS (
                 SELECT 1 FROM meu_backup_db.user_establishment_permissions u
                 WHERE u.user_id = $1 AND u.is_active = TRUE AND u.establishment_id = $5
-                  AND CASE WHEN $6::boolean THEN
+                  AND CASE WHEN $7 = 'eventos' THEN
+                    CASE WHEN $6::boolean THEN (u.can_create_os IS TRUE OR u.can_edit_os IS TRUE)
+                    ELSE (u.can_view_os IS TRUE OR u.can_create_os IS TRUE OR u.can_edit_os IS TRUE) END
+                  ELSE CASE WHEN $6::boolean THEN
                     (u.can_create_cardapio IS TRUE OR u.can_edit_cardapio IS TRUE)
-                    ELSE u.can_view_cardapio IS DISTINCT FROM FALSE END
+                    ELSE u.can_view_cardapio IS DISTINCT FROM FALSE END END
               ) AS allowed`,
             [req.user.id, house.organization_id, house.id, permission,
-              house.legacy_place_id || house.legacy_bar_id || house.id, write]
+              house.legacy_place_id || house.legacy_bar_id || house.id, write, moduleKey]
           );
           if (result.rows[0]?.allowed !== true) return res.sendStatus(403);
           const modules = await pool.query(
             `SELECT m.key, em.is_enabled FROM meu_backup_db.establishment_modules em
               JOIN meu_backup_db.modules m ON m.id = em.module_id
               WHERE em.establishment_id = $1`, [house.id]);
-          if (modules.rows.length && !modules.rows.some(m => m.key === 'cardapio' && m.is_enabled === true)) return res.sendStatus(403);
+          if (modules.rows.length && !modules.rows.some(m => m.key === moduleKey && m.is_enabled === true)) return res.sendStatus(403);
         }
         req.mediaHouse = house;
         next();
@@ -100,6 +105,21 @@ module.exports = function establishmentMediaRouter(pool) {
       return authorize(false)(req, res, () => res.json({ establishmentId: req.mediaHouse.id }));
     } catch (err) {
       console.error('[media] bar mapping failed', err.message);
+      return res.sendStatus(503);
+    }
+  });
+
+  router.get('/event-places/:placeId/establishment', async (req, res) => {
+    try {
+      const id = Number(req.params.placeId);
+      if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) return res.sendStatus(400);
+      const result = await pool.query(
+        'SELECT id FROM meu_backup_db.establishments WHERE legacy_place_id = $1 LIMIT 2', [id]);
+      if (result.rows.length !== 1) return res.sendStatus(404);
+      req.params.establishmentId = String(result.rows[0].id);
+      return authorize(false)(req, res, () => res.json({ establishmentId: req.mediaHouse.id }));
+    } catch (err) {
+      console.error('[media] event place mapping failed', err.message);
       return res.sendStatus(503);
     }
   });
