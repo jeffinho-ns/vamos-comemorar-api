@@ -14,6 +14,7 @@ const MODULE_UEP_FIELDS = {
     'can_create_cardapio',
     'can_edit_cardapio',
     'can_delete_cardapio',
+    'can_access_gallery',
   ],
   whatsapp: ['can_manage_whatsapp', 'can_configure_ia'],
   eventos: ['can_view_os', 'can_download_os', 'can_create_os', 'can_edit_os'],

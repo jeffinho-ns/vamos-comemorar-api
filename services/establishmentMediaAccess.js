@@ -19,8 +19,16 @@ function uepAllows(row, moduleKey, write) {
     if (write) return row.can_create_os === true || row.can_edit_os === true;
     return row.can_view_os === true || row.can_create_os === true || row.can_edit_os === true;
   }
+  if (row.can_access_gallery === false) return false;
   if (write) return row.can_create_cardapio === true || row.can_edit_cardapio === true;
   return row.can_view_cardapio !== false;
+}
+
+function galleryAllowsHouse(rows, house) {
+  const aliases = new Set(houseScopeIds(house));
+  const matches = rows.filter((row) => aliases.has(Number(row.establishment_id)));
+  if (!matches.length) return true;
+  return matches.every((row) => row.can_access_gallery !== false);
 }
 
 async function loadHousePermissionContext(pool, userId, houses) {
@@ -44,7 +52,7 @@ async function loadHousePermissionContext(pool, userId, houses) {
   const uep = aliasIds.length
     ? await pool.query(
       `SELECT establishment_id, can_view_cardapio, can_create_cardapio, can_edit_cardapio,
-              can_view_os, can_create_os, can_edit_os
+              can_access_gallery, can_view_os, can_create_os, can_edit_os
          FROM user_establishment_permissions
         WHERE user_id = $1 AND is_active = TRUE AND establishment_id = ANY($2::int[])`,
       [userId, aliasIds]
@@ -98,22 +106,32 @@ async function authorizeMediaHouse(pool, req, rawId, { write = false, moduleKey 
 
   const permission = permissionKey(moduleName, write);
   const result = await pool.query(
-    `SELECT EXISTS (
-        SELECT 1 FROM meu_backup_db.memberships m
-        JOIN meu_backup_db.role_permissions rp ON rp.role_id = m.role_id
-        JOIN meu_backup_db.permissions p ON p.id = rp.permission_id
-        WHERE m.user_id = $1 AND m.organization_id = $2 AND m.is_active = TRUE
-          AND (m.establishment_id = $3 OR m.establishment_id IS NULL)
-          AND p.key = $4
-      ) OR EXISTS (
-        SELECT 1 FROM user_establishment_permissions u
-        WHERE u.user_id = $1 AND u.is_active = TRUE AND u.establishment_id = ANY($5::int[])
-          AND CASE WHEN $7 = 'eventos' THEN
-            CASE WHEN $6::boolean THEN (u.can_create_os IS TRUE OR u.can_edit_os IS TRUE)
-            ELSE (u.can_view_os IS TRUE OR u.can_create_os IS TRUE OR u.can_edit_os IS TRUE) END
-          ELSE CASE WHEN $6::boolean THEN
-            (u.can_create_cardapio IS TRUE OR u.can_edit_cardapio IS TRUE)
-            ELSE u.can_view_cardapio IS DISTINCT FROM FALSE END END
+    `SELECT (
+        EXISTS (
+          SELECT 1 FROM meu_backup_db.memberships m
+          JOIN meu_backup_db.role_permissions rp ON rp.role_id = m.role_id
+          JOIN meu_backup_db.permissions p ON p.id = rp.permission_id
+          WHERE m.user_id = $1 AND m.organization_id = $2 AND m.is_active = TRUE
+            AND (m.establishment_id = $3 OR m.establishment_id IS NULL)
+            AND p.key = $4
+        ) OR EXISTS (
+          SELECT 1 FROM user_establishment_permissions u
+          WHERE u.user_id = $1 AND u.is_active = TRUE AND u.establishment_id = ANY($5::int[])
+            AND CASE WHEN $7 = 'eventos' THEN
+              CASE WHEN $6::boolean THEN (u.can_create_os IS TRUE OR u.can_edit_os IS TRUE)
+              ELSE (u.can_view_os IS TRUE OR u.can_create_os IS TRUE OR u.can_edit_os IS TRUE) END
+            ELSE CASE WHEN $6::boolean THEN
+              (u.can_create_cardapio IS TRUE OR u.can_edit_cardapio IS TRUE)
+              ELSE u.can_view_cardapio IS DISTINCT FROM FALSE END END
+        )
+      )
+      AND (
+        $7 = 'eventos'
+        OR NOT EXISTS (
+          SELECT 1 FROM user_establishment_permissions g
+           WHERE g.user_id = $1 AND g.is_active = TRUE AND g.establishment_id = ANY($5::int[])
+             AND g.can_access_gallery IS FALSE
+        )
       ) AS allowed`,
     [req.user.id, house.organization_id, house.id, permission, houseScopeIds(house), write, moduleName]
   );
@@ -162,6 +180,7 @@ async function listAuthorizedMediaEstablishments(pool, req, moduleKey) {
   const establishments = scoped
     .filter((house) =>
       (membershipAllows(ctx.memberships, house, permission) || uepAllowsHouse(ctx.uep, house, moduleName, false)) &&
+      (moduleName === 'eventos' || galleryAllowsHouse(ctx.uep, house)) &&
       modulesAllow(ctx.modules, house, moduleName)
     )
     .map((house) => ({ id: house.id, name: house.name }));
