@@ -7,6 +7,8 @@ const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const requirePermission = require('../tenancy/requirePermission');
 const { resolveOrganizationIdForEstablishment } = require('../tenancy/resolveOrganizationId');
+const { actorCanAccessPlaceId, actorCanAccessGuest, actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
+const { loadListFilterForRequest, sqlEventIsolation } = require('../tenancy/establishmentListIsolation');
 
 // Helper function to calculate distance between two lat/lon points in km
 function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -193,6 +195,19 @@ module.exports = (pool, checkAndAwardBrindes) => {
                 return res.status(400).json({ message: 'Nome do evento e casa do evento são obrigatórios.' });
             }
 
+            if (!(await actorCanWriteLegacyMedia(pool, req))) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ message: 'Acesso somente leitura.' });
+            }
+            if (!id_place) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ message: 'id_place é obrigatório.' });
+            }
+            if (!(await actorCanAccessPlaceId(pool, req, id_place))) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
+
             const orgId = await resolveOrganizationIdForEstablishment(pool, id_place);
             
             const insertQuery = `
@@ -247,43 +262,57 @@ module.exports = (pool, checkAndAwardBrindes) => {
         } catch (error) {
             await client.query('ROLLBACK');
             console.error('!!! ERRO DETALHADO AO CRIAR EVENTO (POST /) !!!:', error);
-            res.status(500).json({ message: 'Erro ao criar evento.', error: error.message, stack: error.stack });
+            res.status(500).json({ message: 'Erro ao criar evento.', error: error.message, stack: process.env.NODE_ENV === 'development' ? error.stack : undefined });
         } finally {
             client.release();
         }
     });
     
     // ---- ROTA GET (LISTA DE EVENTOS) ----
-    // Permite acesso público para leitura de eventos (sem autenticação)
+    // Anônimo continua público (programação/vitrine). Autenticado isola por org/casa
+    // mesmo com a feature flag da galeria desligada.
     router.get('/', async (req, res) => {
         try {
             const { tipo } = req.query;
             let query = `
                 SELECT
-                    id, casa_do_evento, nome_do_evento, 
-                    TO_CHAR(data_do_evento, 'YYYY-MM-DD') as data_do_evento, 
-                    hora_do_evento,
-                    local_do_evento, criado_em, categoria, mesas, valor_da_mesa, brinde,
-                    numero_de_convidados, descricao, valor_da_entrada,
-                    imagem_do_evento, imagem_do_combo, observacao,
-                    tipo_evento AS tipoEvento, dia_da_semana, id_place
-                FROM meu_backup_db.eventos
+                    ev.id, ev.casa_do_evento, ev.nome_do_evento, 
+                    TO_CHAR(ev.data_do_evento, 'YYYY-MM-DD') as data_do_evento, 
+                    ev.hora_do_evento,
+                    ev.local_do_evento, ev.criado_em, ev.categoria, ev.mesas, ev.valor_da_mesa, ev.brinde,
+                    ev.numero_de_convidados, ev.descricao, ev.valor_da_entrada,
+                    ev.imagem_do_evento, ev.imagem_do_combo, ev.observacao,
+                    ev.tipo_evento AS tipoEvento, ev.dia_da_semana, ev.id_place
+                FROM meu_backup_db.eventos ev
             `;
             let queryParams = [];
+            const listFilter = await loadListFilterForRequest(pool, req);
+            if (listFilter.mode === 'context_required') {
+                return res.status(409).json({
+                    success: false,
+                    error: 'context_required',
+                    organizationIds: listFilter.organizationIds,
+                });
+            }
+            const isolation = sqlEventIsolation(listFilter, tipo ? 2 : 1);
 
             if (tipo) {
-                query += ` WHERE tipo_evento = $1`;
+                query += ` WHERE ev.tipo_evento = $1`;
                 queryParams.push(tipo);
+                query += isolation.sql;
+            } else if (isolation.sql) {
+                query += ` WHERE 1=1 ${isolation.sql}`;
             }
+            queryParams.push(...isolation.params);
 
             // Ordenação melhorada: eventos únicos por data (NULLs por último), semanais por dia da semana (inteiro)
             query += ` ORDER BY 
-                CASE WHEN tipo_evento = 'unico' THEN 0 ELSE 1 END,
-                CASE WHEN tipo_evento = 'unico' AND data_do_evento IS NULL THEN 1 ELSE 0 END,
-                data_do_evento DESC NULLS LAST,
-                (CASE WHEN tipo_evento = 'semanal' THEN dia_da_semana END) ASC NULLS LAST,
-                hora_do_evento DESC NULLS LAST,
-                criado_em DESC NULLS LAST`;
+                CASE WHEN ev.tipo_evento = 'unico' THEN 0 ELSE 1 END,
+                CASE WHEN ev.tipo_evento = 'unico' AND ev.data_do_evento IS NULL THEN 1 ELSE 0 END,
+                ev.data_do_evento DESC NULLS LAST,
+                (CASE WHEN ev.tipo_evento = 'semanal' THEN ev.dia_da_semana END) ASC NULLS LAST,
+                ev.hora_do_evento DESC NULLS LAST,
+                ev.criado_em DESC NULLS LAST`;
 
             const result = await pool.query(query, queryParams);
             
@@ -296,6 +325,17 @@ module.exports = (pool, checkAndAwardBrindes) => {
         }
     });
 
+    async function actorCanAccessEventRow(req, event) {
+        if (!event) return false;
+        if (req.user?.is_super_admin === true || req.tenant?.isAdmin === true) return true;
+        if (event.organization_id != null && Array.isArray(req.tenant?.organizationIds) && req.tenant.organizationIds.length &&
+            !req.tenant.organizationIds.map(Number).includes(Number(event.organization_id))) {
+            return false;
+        }
+        if (event.id_place == null) return false;
+        return actorCanAccessPlaceId(pool, req, event.id_place);
+    }
+
     // ---- ROTA GET (ID ÚNICO) ----
     router.get('/:id', auth, async (req, res) => {
         const eventId = req.params.id;
@@ -304,13 +344,16 @@ module.exports = (pool, checkAndAwardBrindes) => {
             if (result.rows.length === 0) {
                 return res.status(404).json({ message: 'Evento não encontrado' });
             }
+            if (!(await actorCanAccessEventRow(req, result.rows[0]))) {
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
 
             const eventWithUrls = await addFullImageUrls(result.rows[0]);
 
             res.status(200).json(eventWithUrls);
         } catch (error) {
             console.error('Erro ao buscar evento por ID (GET /:id):', error);
-            res.status(500).json({ error: 'Erro ao buscar evento.', message: error.message, stack: error.stack });
+            res.status(500).json({ error: 'Erro ao buscar evento.', message: error.message, stack: process.env.NODE_ENV === 'development' ? error.stack : undefined });
         }
     });
 
@@ -318,9 +361,16 @@ module.exports = (pool, checkAndAwardBrindes) => {
     router.put('/:id', auth, async (req, res) => {
         const eventId = req.params.id;
         try {
-            const eventosAtuaisResult = await pool.query(`SELECT imagem_do_evento, imagem_do_combo FROM eventos WHERE id = $1`, [eventId]);
+            const eventosAtuaisResult = await pool.query(`SELECT imagem_do_evento, imagem_do_combo, id_place FROM eventos WHERE id = $1`, [eventId]);
             if (eventosAtuaisResult.rows.length === 0) {
                 return res.status(404).json({ message: 'Evento não encontrado.' });
+            }
+            if (!(await actorCanWriteLegacyMedia(pool, req))) {
+                return res.status(403).json({ message: 'Acesso somente leitura.' });
+            }
+            const currentPlace = eventosAtuaisResult.rows[0].id_place;
+            if (!(await actorCanAccessPlaceId(pool, req, currentPlace))) {
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
             }
             
             const {
@@ -335,6 +385,9 @@ module.exports = (pool, checkAndAwardBrindes) => {
             const eventoAntigo = eventosAtuaisResult.rows[0];
             const imagemDoEventoFinal = imagem_do_evento || eventoAntigo.imagem_do_evento;
             const imagemDoComboFinal = imagem_do_combo || eventoAntigo.imagem_do_combo;
+            if (id_place != null && !(await actorCanAccessPlaceId(pool, req, id_place))) {
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
 
             const updateQuery = `
                 UPDATE eventos SET
@@ -368,7 +421,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
 
         } catch (error) {
             console.error('Erro ao atualizar evento (PUT /:id):', error);
-            res.status(500).json({ message: 'Erro ao atualizar evento.', error: error.message, stack: error.stack });
+            res.status(500).json({ message: 'Erro ao atualizar evento.', error: error.message, stack: process.env.NODE_ENV === 'development' ? error.stack : undefined });
         }
     });
 
@@ -376,13 +429,22 @@ module.exports = (pool, checkAndAwardBrindes) => {
     router.delete('/:id', auth, async (req, res) => {
         const eventId = req.params.id;
         try {
-            if (req.user.role !== 'admin' && req.user.role !== 'gerente') {
+            const isSuper = req.user.is_super_admin === true || req.tenant?.isAdmin === true;
+            if (!isSuper && req.user.role !== 'admin' && req.user.role !== 'gerente') {
                 return res.status(403).json({ message: 'Acesso negado. Somente administradores ou gerentes podem excluir eventos.' });
             }
-            
-            // As imagens agora estão no FTP, não precisamos deletar localmente
-            // Se necessário, implementar lógica de deleção via FTP no futuro
-            
+            if (!(await actorCanWriteLegacyMedia(pool, req))) {
+                return res.status(403).json({ message: 'Acesso somente leitura.' });
+            }
+
+            const current = await pool.query(`SELECT id, id_place, organization_id FROM eventos WHERE id = $1`, [eventId]);
+            if (current.rows.length === 0) {
+                return res.status(404).json({ message: 'Evento não encontrado para exclusão.' });
+            }
+            if (!(await actorCanAccessEventRow(req, current.rows[0]))) {
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
+
             const result = await pool.query(`DELETE FROM eventos WHERE id = $1`, [eventId]);
             if (result.rowCount === 0) {
                 return res.status(404).json({ message: 'Evento não encontrado para exclusão.' });
@@ -390,7 +452,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
             res.status(200).json({ message: 'Evento excluído com sucesso' });
         } catch (error) {
             console.error('Erro ao excluir evento (DELETE /:id):', error);
-            res.status(500).json({ error: 'Erro ao excluir evento.', message: error.message, stack: error.stack });
+            res.status(500).json({ error: 'Erro ao excluir evento.', message: error.message, stack: process.env.NODE_ENV === 'development' ? error.stack : undefined });
         }
     });
 
@@ -405,6 +467,14 @@ module.exports = (pool, checkAndAwardBrindes) => {
         const userRole = req.user?.role;
 
         try {
+            const eventLookup = await pool.query('SELECT * FROM eventos WHERE id = $1', [eventId]);
+            if (eventLookup.rows.length === 0) {
+                return res.status(404).json({ message: 'Evento não encontrado' });
+            }
+            if (!(await actorCanAccessEventRow(req, eventLookup.rows[0]))) {
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
+
             let hasPermissionToView = false;
             if (userRole === 'admin' || userRole === 'gerente') {
                 hasPermissionToView = true;
@@ -453,7 +523,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
 
         } catch (error) {
             console.error(`Erro ao buscar reservas para o evento ${eventId}:`, error);
-            res.status(500).json({ error: 'Erro ao buscar as reservas do evento.', message: error.message, stack: error.stack });
+            res.status(500).json({ error: 'Erro ao buscar as reservas do evento.', message: error.message, stack: process.env.NODE_ENV === 'development' ? error.stack : undefined });
         }
     });
 
@@ -468,6 +538,14 @@ module.exports = (pool, checkAndAwardBrindes) => {
         const userRole = req.user?.role;
 
         try {
+            const eventLookup = await pool.query('SELECT * FROM eventos WHERE id = $1', [eventId]);
+            if (eventLookup.rows.length === 0) {
+                return res.status(404).json({ message: 'Evento não encontrado' });
+            }
+            if (!(await actorCanAccessEventRow(req, eventLookup.rows[0]))) {
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
+
             let hasPermissionToView = false;
             if (userRole === 'admin' || userRole === 'gerente') {
                 hasPermissionToView = true;
@@ -510,7 +588,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
 
         } catch (error) {
             console.error(`Erro ao buscar convidados para o evento ${eventId}:`, error);
-            res.status(500).json({ error: 'Erro ao buscar convidados do evento.', message: error.message, stack: error.stack });
+            res.status(500).json({ error: 'Erro ao buscar convidados do evento.', message: error.message, stack: process.env.NODE_ENV === 'development' ? error.stack : undefined });
         }
     });
 
@@ -548,6 +626,10 @@ module.exports = (pool, checkAndAwardBrindes) => {
 
             const reservaId = guest.reserva_id;
             const eventId = guest.evento_id; // Pode ser útil para logs ou futuras verificações
+            if (!(await actorCanAccessGuest(pool, req, guestId))) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
 
             let geoCheckinStatus = 'PENDENTE';
             let message = 'Check-in realizado com sucesso!';
@@ -609,6 +691,19 @@ router.get("/:id/convidados-com-status", auth, async (req, res) => {
   const eventoId = req.params.id;
 
   try {
+    const eventLookup = await pool.query('SELECT * FROM eventos WHERE id = $1', [eventoId]);
+    if (eventLookup.rows.length === 0) {
+      return res.status(404).json({ message: 'Evento não encontrado' });
+    }
+    const { actorCanAccessPlaceId } = require('../services/establishmentMediaLegacyGuard');
+    const event = eventLookup.rows[0];
+    const allowed = req.user?.is_super_admin === true || req.tenant?.isAdmin === true
+      ? true
+      : (event.id_place != null && await actorCanAccessPlaceId(pool, req, event.id_place));
+    if (!allowed) {
+      return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+    }
+
     const result = await pool.query(`
       SELECT
         convidados.id,

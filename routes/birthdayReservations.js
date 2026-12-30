@@ -7,7 +7,8 @@ const optionalAuth = require('../middleware/optionalAuth');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
-const { establishmentScopeClause } = require('../tenancy/queryScope');
+const { establishmentScopeClause, canReadEstablishment, denyIfCannotReadEstablishment } = require('../tenancy/queryScope');
+const requireStaffUser = require('../tenancy/requireStaffUser');
 const { resolveOrganizationIdForEstablishment, resolveOrganizationIdForUser } = require('../tenancy/resolveOrganizationId');
 const { emitBiLiveChanged } = require('../utils/biLiveRealtime');
 
@@ -697,7 +698,7 @@ module.exports = (pool) => {
    * @access  Private
    * @query   establishment_id (opcional) - ID do estabelecimento para filtrar
    */
-  router.get('/', async (req, res) => {
+  router.get('/', requireStaffUser, async (req, res) => {
     try {
       const { establishment_id } = req.query;
       
@@ -809,7 +810,7 @@ module.exports = (pool) => {
    * @desc    Busca uma reserva de aniversário específica
    * @access  Private
    */
-  router.get('/:id', async (req, res) => {
+  router.get('/:id', requireStaffUser, async (req, res) => {
     const { id } = req.params;
 
     try {
@@ -839,6 +840,10 @@ module.exports = (pool) => {
         return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
       }
 
+      if (!canReadEstablishment(req, rowsResult.rows[0].id_casa_evento)) {
+        return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
+      }
+
       res.json(rowsResult.rows[0]);
 
     } catch (error) {
@@ -852,7 +857,7 @@ module.exports = (pool) => {
    * @desc    Atualiza uma reserva de aniversário
    * @access  Private
    */
-  router.put('/:id', async (req, res) => {
+  router.put('/:id', requireStaffUser, async (req, res) => {
     const { id } = req.params;
     const {
       aniversariante_nome,
@@ -894,6 +899,17 @@ module.exports = (pool) => {
     let client;
 
     try {
+      const existingBirthday = await pool.query(
+        'SELECT id, id_casa_evento FROM birthday_reservations WHERE id = $1',
+        [id],
+      );
+      if (existingBirthday.rows.length === 0) {
+        return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
+      }
+      if (!denyIfCannotReadEstablishment(req, res, existingBirthday.rows[0].id_casa_evento, 'Reserva de aniversário não encontrada.')) {
+        return;
+      }
+
       client = await pool.connect();
       await client.query('BEGIN');
 
@@ -1012,10 +1028,20 @@ module.exports = (pool) => {
    * @desc    Remove uma reserva de aniversário
    * @access  Private
    */
-  router.delete('/:id', async (req, res) => {
+  router.delete('/:id', requireStaffUser, async (req, res) => {
     const { id } = req.params;
 
     try {
+      const existing = await pool.query(
+        'SELECT id, id_casa_evento FROM birthday_reservations WHERE id = $1',
+        [id],
+      );
+      if (existing.rows.length === 0) {
+        return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
+      }
+      if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].id_casa_evento, 'Reserva de aniversário não encontrada.')) {
+        return;
+      }
       const result = await pool.query('DELETE FROM birthday_reservations WHERE id = $1', [id]);
 
       if (result.rowCount === 0) {

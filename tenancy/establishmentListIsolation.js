@@ -34,6 +34,9 @@ function resolveEstablishmentListFilter(user, scope) {
     ),
   ];
 
+  if (organizationIds.length > 1 && !(Number(user.active_organization_id) > 0)) {
+    return { mode: 'context_required', organizationIds, establishmentIds };
+  }
   if (organizationIds.length > 0) {
     return { mode: 'organization', organizationIds, establishmentIds };
   }
@@ -47,18 +50,33 @@ function sqlPlaceIsolation(filter, startIndex) {
   if (!filter || filter.mode === 'public' || filter.mode === 'all') {
     return { sql: '', params: [], nextIndex: startIndex };
   }
-  if (filter.mode === 'none') {
+  if (filter.mode === 'none' || filter.mode === 'context_required') {
     return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
   }
   if (filter.mode === 'organization') {
+    if (!filter.establishmentIds.length) {
+      return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
+    }
     return {
       sql: ` AND EXISTS (
               SELECT 1 FROM meu_backup_db.establishments e_iso
                WHERE e_iso.legacy_place_id = p.id
                  AND e_iso.organization_id = ANY($${startIndex}::int[])
+            )
+            AND (
+              p.id = ANY($${startIndex + 1}::int[])
+              OR EXISTS (
+                SELECT 1 FROM meu_backup_db.establishments e_house
+                 WHERE e_house.legacy_place_id = p.id
+                   AND (
+                     e_house.id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_place_id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_bar_id = ANY($${startIndex + 1}::int[])
+                   )
+              )
             )`,
-      params: [filter.organizationIds],
-      nextIndex: startIndex + 1,
+      params: [filter.organizationIds, filter.establishmentIds],
+      nextIndex: startIndex + 2,
     };
   }
   return {
@@ -68,22 +86,77 @@ function sqlPlaceIsolation(filter, startIndex) {
   };
 }
 
+function sqlEventIsolation(filter, startIndex) {
+  if (!filter || filter.mode === 'public' || filter.mode === 'all') {
+    return { sql: '', params: [], nextIndex: startIndex };
+  }
+  if (filter.mode === 'none' || filter.mode === 'context_required') {
+    return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
+  }
+  if (filter.mode === 'organization') {
+    if (!filter.establishmentIds.length) {
+      return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
+    }
+    return {
+      sql: ` AND EXISTS (
+              SELECT 1 FROM meu_backup_db.establishments e_iso
+               WHERE e_iso.legacy_place_id = ev.id_place
+                 AND e_iso.organization_id = ANY($${startIndex}::int[])
+            )
+            AND (
+              ev.id_place = ANY($${startIndex + 1}::int[])
+              OR EXISTS (
+                SELECT 1 FROM meu_backup_db.establishments e_house
+                 WHERE e_house.legacy_place_id = ev.id_place
+                   AND (
+                     e_house.id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_place_id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_bar_id = ANY($${startIndex + 1}::int[])
+                   )
+              )
+            )`,
+      params: [filter.organizationIds, filter.establishmentIds],
+      nextIndex: startIndex + 2,
+    };
+  }
+  return {
+    sql: ` AND ev.id_place = ANY($${startIndex}::int[])`,
+    params: [filter.establishmentIds],
+    nextIndex: startIndex + 1,
+  };
+}
+
 function sqlBarIsolation(filter, startIndex) {
   if (!filter || filter.mode === 'public' || filter.mode === 'all') {
     return { sql: '', params: [], nextIndex: startIndex };
   }
-  if (filter.mode === 'none') {
+  if (filter.mode === 'none' || filter.mode === 'context_required') {
     return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
   }
   if (filter.mode === 'organization') {
+    if (!filter.establishmentIds.length) {
+      return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
+    }
     return {
       sql: ` AND EXISTS (
               SELECT 1 FROM meu_backup_db.establishments e_iso
                WHERE e_iso.legacy_bar_id = b.id
                  AND e_iso.organization_id = ANY($${startIndex}::int[])
+            )
+            AND (
+              b.id = ANY($${startIndex + 1}::int[])
+              OR EXISTS (
+                SELECT 1 FROM meu_backup_db.establishments e_house
+                 WHERE e_house.legacy_bar_id = b.id
+                   AND (
+                     e_house.id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_place_id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_bar_id = ANY($${startIndex + 1}::int[])
+                   )
+              )
             )`,
-      params: [filter.organizationIds],
-      nextIndex: startIndex + 1,
+      params: [filter.organizationIds, filter.establishmentIds],
+      nextIndex: startIndex + 2,
     };
   }
   return {
@@ -108,14 +181,22 @@ function sqlEstablishmentTableIsolation(filter, alias, startIndex) {
   if (!filter || filter.mode === 'public' || filter.mode === 'all') {
     return { sql: '', params: [], nextIndex: startIndex };
   }
-  if (filter.mode === 'none') {
+  if (filter.mode === 'none' || filter.mode === 'context_required') {
     return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
   }
   if (filter.mode === 'organization') {
+    if (!filter.establishmentIds.length) {
+      return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
+    }
     return {
-      sql: ` AND ${alias}.organization_id = ANY($${startIndex}::int[])`,
-      params: [filter.organizationIds],
-      nextIndex: startIndex + 1,
+      sql: ` AND ${alias}.organization_id = ANY($${startIndex}::int[])
+            AND (
+              ${alias}.id = ANY($${startIndex + 1}::int[])
+              OR ${alias}.legacy_place_id = ANY($${startIndex + 1}::int[])
+              OR ${alias}.legacy_bar_id = ANY($${startIndex + 1}::int[])
+            )`,
+      params: [filter.organizationIds, filter.establishmentIds],
+      nextIndex: startIndex + 2,
     };
   }
   return {
@@ -234,14 +315,41 @@ async function loadListFilterForRequest(pool, req) {
     return resolveEstablishmentListFilter(null, null);
   }
   const { loadUserScope } = require('./tenantScope');
-  const scope = await loadUserScope(pool, user);
-  return resolveEstablishmentListFilter(user, scope);
+  const { filterScopeByActiveOrganization } = require('./orgIsolation');
+  const requested = Number(
+    user.active_organization_id ||
+      (req.headers && req.headers['x-organization-id']) ||
+      (req.query && (req.query.organization_id || req.query.organizationId)),
+  );
+  const scopedUser =
+    Number.isFinite(requested) && requested > 0
+      ? { ...user, active_organization_id: requested }
+      : user;
+  const scope = await loadUserScope(pool, scopedUser);
+  const filtered = await filterScopeByActiveOrganization(pool, scopedUser, scope);
+  const listUser = {
+    ...scopedUser,
+    active_organization_id: scopedUser.active_organization_id || (Number.isFinite(requested) && requested > 0 ? requested : scopedUser.organization_id),
+  };
+  if (
+    !listUser.is_super_admin &&
+    (scope.organizationIds || []).length > 1 &&
+    !(Number(listUser.active_organization_id) > 0)
+  ) {
+    return {
+      mode: 'context_required',
+      organizationIds: scope.organizationIds || [],
+      establishmentIds: [],
+    };
+  }
+  return resolveEstablishmentListFilter(listUser, filtered);
 }
 
 module.exports = {
   resolveEstablishmentListFilter,
   sqlPlaceIsolation,
   sqlBarIsolation,
+  sqlEventIsolation,
   sqlEstablishmentTableIsolation,
   loadListFilterForRequest,
   ENABLED_MODULES_FOR_PLACE_SQL,

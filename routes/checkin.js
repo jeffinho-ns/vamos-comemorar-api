@@ -7,6 +7,7 @@ const requireModule = require('../tenancy/requireModule');
 const requirePermission = require('../tenancy/requirePermission');
 const { getRooftopFlowRoomFromGuestList, emitRooftopQueueRefresh } = require('../utils/rooftopFlowSocket');
 const { emitBiLiveChanged } = require('../utils/biLiveRealtime');
+const { actorCanAccessGuest, actorCanAccessOperationalId } = require('../services/establishmentMediaLegacyGuard');
 
 // Função auxiliar para verificar e notificar sobre brindes
 async function verificarBrindes(reservaId, db, io) {
@@ -65,6 +66,9 @@ module.exports = (db) => {
         if (!qrCodeData && !convidadoId) {
             return res.status(400).json({ message: 'qrCodeData ou convidadoId é obrigatório.' });
         }
+        if (!req.user || !req.user.id) {
+            return res.status(403).json({ message: 'Token é necessário', error: 'MISSING_TOKEN' });
+        }
 
         try {
             let convidado;
@@ -80,6 +84,37 @@ module.exports = (db) => {
                 );
                 if (guestResult.rows.length > 0) {
                     const g = guestResult.rows[0];
+                    if (req.user.is_super_admin !== true) {
+                        let establishmentId = null;
+                        try {
+                            const scopeRow = await db.query(
+                                `SELECT COALESCE(gl.establishment_id, rr.establishment_id, lr.establishment_id) AS establishment_id,
+                                        gl.organization_id
+                                   FROM guest_lists gl
+                                   LEFT JOIN restaurant_reservations rr
+                                     ON gl.reservation_id = rr.id AND gl.reservation_type = 'restaurant'
+                                   LEFT JOIN large_reservations lr
+                                     ON gl.reservation_id = lr.id AND gl.reservation_type = 'large'
+                                  WHERE gl.id = $1`,
+                                [g.guest_list_id],
+                            );
+                            establishmentId = scopeRow.rows[0] && scopeRow.rows[0].establishment_id;
+                            const orgId = scopeRow.rows[0] && scopeRow.rows[0].organization_id;
+                            if (
+                                orgId != null &&
+                                Array.isArray(req.tenant?.organizationIds) &&
+                                req.tenant.organizationIds.length &&
+                                !req.tenant.organizationIds.map(Number).includes(Number(orgId))
+                            ) {
+                                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+                            }
+                        } catch (_) {
+                            return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+                        }
+                        if (!(await actorCanAccessOperationalId(db, req, establishmentId))) {
+                            return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+                        }
+                    }
                     if (g.checked_in === true || g.checked_in === 1) {
                         const hora = g.checkin_time ? new Date(g.checkin_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : null;
                         return res.status(409).json({
@@ -135,6 +170,10 @@ module.exports = (db) => {
                     return res.status(404).json({ message: 'Convidado não encontrado.' });
                 }
                 convidado = result.rows[0];
+            }
+
+            if (!(await actorCanAccessGuest(db, req, convidado.id))) {
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
             }
 
             // 2. Verifica se o check-in já foi feito

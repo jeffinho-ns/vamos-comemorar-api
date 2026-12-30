@@ -3,6 +3,7 @@
 const express = require('express');
 const router = express.Router();
 const optionalAuth = require('../middleware/optionalAuth');
+const requireStaffUser = require('../tenancy/requireStaffUser');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
@@ -18,6 +19,7 @@ module.exports = (pool) => {
   router.use(tenantMiddleware());
   router.use(requireModule('reservas'));
   router.use(reservasPermissionMiddleware);
+  router.use(requireStaffUser);
 
   /**
    * @route   GET /api/walk-ins

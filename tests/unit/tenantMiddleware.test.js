@@ -12,19 +12,46 @@ const tenantMiddleware = require('../../tenancy/tenantMiddleware');
 const poolScopedToEst1 = {
   async query(sql) {
     if (/memberships/i.test(sql)) {
-      return { rows: [{ organization_id: 1, establishment_id: 1 }] };
+      return { rows: [{ organization_id: 1, establishment_id: 1, legacy_place_id: 1, legacy_bar_id: 1 }] };
+    }
+    if (/FROM meu_backup_db.establishments/i.test(sql)) {
+      return { rows: [{ id: 1, legacy_place_id: 1, legacy_bar_id: 1 }] };
+    }
+    if (/FROM meu_backup_db.organizations/i.test(sql)) {
+      return { rows: [{ status: 'active' }] };
     }
     return { rows: [] };
   },
 };
 
-function makeReq({ user, establishmentId, pool = poolScopedToEst1 } = {}) {
+const poolDualOrg = {
+  async query(sql) {
+    if (/memberships/i.test(sql) && /user_id/i.test(sql)) {
+      return {
+        rows: [
+          { organization_id: 1, establishment_id: 1, legacy_place_id: 1, legacy_bar_id: 1 },
+          { organization_id: 2, establishment_id: 2, legacy_place_id: 2, legacy_bar_id: 2 },
+        ],
+      };
+    }
+    if (/FROM meu_backup_db.establishments/i.test(sql)) {
+      return { rows: [{ id: 1, legacy_place_id: 1, legacy_bar_id: 1 }] };
+    }
+    if (/FROM meu_backup_db.organizations/i.test(sql)) {
+      return { rows: [{ status: 'active' }] };
+    }
+    return { rows: [] };
+  },
+};
+
+function makeReq({ user, establishmentId, pool = poolScopedToEst1, headers = {} } = {}) {
   return {
     app: { get: (k) => (k === 'pool' ? pool : null) },
     user,
     query: establishmentId != null ? { establishment_id: establishmentId } : {},
     body: {},
     params: {},
+    headers,
     method: 'GET',
     originalUrl: '/api/restaurant-reservations',
   };
@@ -118,6 +145,37 @@ test('usuário escopado FORA do escopo => 403', async () => {
   const { res, nextCalled } = await run(makeReq({ user: scopedUser, establishmentId: 99 }));
   assert.equal(nextCalled, false);
   assert.equal(res.statusCode, 403);
+});
+
+test('dual-org sem x-organization-id => 409 context_required', async () => {
+  process.env.SAAS_MODE = 'off';
+  const { res, nextCalled } = await run(makeReq({
+    user: scopedUser,
+    establishmentId: 1,
+    pool: poolDualOrg,
+  }));
+  assert.equal(nextCalled, false);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.error, 'context_required');
+});
+
+test('dual-org com x-organization-id da org 1 acessa só a casa da org ativa', async () => {
+  process.env.SAAS_MODE = 'off';
+  const allowed = await run(makeReq({
+    user: scopedUser,
+    establishmentId: 1,
+    pool: poolDualOrg,
+    headers: { 'x-organization-id': '1' },
+  }));
+  assert.equal(allowed.nextCalled, true);
+  const blocked = await run(makeReq({
+    user: scopedUser,
+    establishmentId: 2,
+    pool: poolDualOrg,
+    headers: { 'x-organization-id': '1' },
+  }));
+  assert.equal(blocked.nextCalled, false);
+  assert.equal(blocked.res.statusCode, 403);
 });
 
 test.after(() => { delete process.env.SAAS_MODE; });

@@ -3,6 +3,7 @@
 const express = require('express');
 const router = express.Router();
 const optionalAuth = require('../middleware/optionalAuth');
+const requireStaffUser = require('../tenancy/requireStaffUser');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
@@ -135,7 +136,7 @@ module.exports = (pool) => {
    * @desc    Lista todos os itens da lista de espera com filtros opcionais
    * @access  Private
    */
-  router.get('/', async (req, res) => {
+  router.get('/', requireStaffUser, async (req, res) => {
     try {
       // Tabela waitlist já deve existir no PostgreSQL
 
@@ -218,7 +219,7 @@ module.exports = (pool) => {
    * @desc    Busca um item específico da lista de espera
    * @access  Private
    */
-  router.get('/:id', async (req, res) => {
+  router.get('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       
@@ -380,7 +381,7 @@ module.exports = (pool) => {
    * @desc    Atualiza um item da lista de espera
    * @access  Private
    */
-  router.put('/:id', async (req, res) => {
+  router.put('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const {
@@ -506,7 +507,7 @@ module.exports = (pool) => {
    * @desc    Remove um item da lista de espera
    * @access  Private
    */
-  router.delete('/:id', async (req, res) => {
+  router.delete('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       
@@ -551,13 +552,13 @@ module.exports = (pool) => {
    * @desc    Marca um item como chamado
    * @access  Private
    */
-  router.put('/:id/call', async (req, res) => {
+  router.put('/:id/call', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       
       // Verificar se o item existe
       const existingEntryResult = await pool.query(
-        'SELECT id FROM waitlist WHERE id = $1',
+        'SELECT id, establishment_id FROM waitlist WHERE id = $1',
         [id]
       );
       
@@ -566,6 +567,10 @@ module.exports = (pool) => {
           success: false,
           error: 'Item não encontrado na lista de espera'
         });
+      }
+
+      if (!denyIfCannotReadEstablishment(req, res, existingEntryResult.rows[0].establishment_id, 'Item não encontrado na lista de espera')) {
+        return;
       }
       
       await pool.query(
@@ -592,7 +597,7 @@ module.exports = (pool) => {
    * @desc    Busca contagem de itens na lista de espera
    * @access  Private
    */
-  router.get('/stats/count', async (req, res) => {
+  router.get('/stats/count', requireStaffUser, async (req, res) => {
     try {
       const { establishment_id, date, preferred_time } = req.query;
       let countQuery = "SELECT COUNT(*) as count FROM waitlist WHERE status = 'AGUARDANDO'";

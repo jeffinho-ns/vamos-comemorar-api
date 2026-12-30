@@ -8,6 +8,15 @@ const requirePermission = require('../tenancy/requirePermission');
 const { logAction } = require('../middleware/actionLogger');
 const { limiter60PerMin } = require('../middleware/rateLimiters');
 const {
+    requireLegacyMediaUser,
+    requireLegacyMediaWrite,
+    resolveActorBarIds,
+    actorCanCreateHouse,
+} = require('../services/establishmentMediaLegacyGuard');
+const { escapeLikePattern } = require('../services/likePattern');
+const { normalizePublicImagePath } = require('../services/publicImagePath');
+const { normalizeSharedMediaFolder } = require('../services/establishmentMediaFolders');
+const {
     resolveActorScope,
     canAccessOperationalEstablishment,
     resolveAccessibleBarIds,
@@ -69,6 +78,77 @@ module.exports = (pool) => {
         }
         res.status(404).json({ error: 'Não encontrado' });
         return false;
+    }
+
+    async function assertMenuItemIdsInActorScope(req, res, ids) {
+        if (!req.user) {
+            res.status(403).json({ error: 'Não autenticado' });
+            return false;
+        }
+        const unique = [...new Set((ids || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+        if (!unique.length) {
+            res.status(400).json({ error: 'itemIds é obrigatório.' });
+            return false;
+        }
+        const { rows } = await pool.query(
+            'SELECT id, barid FROM menu_items WHERE id = ANY($1::int[])',
+            [unique],
+        );
+        if (rows.length !== unique.length) {
+            res.status(404).json({ error: 'Não encontrado' });
+            return false;
+        }
+        for (const row of rows) {
+            if (!(await assertBarInActorScope(req, res, row.barid))) return false;
+        }
+        return true;
+    }
+
+    async function requireCardapioWrite(req, res, next) {
+        if (!req.user) {
+            return res.status(403).json({ message: 'Token é necessário', error: 'MISSING_TOKEN' });
+        }
+        if (req.user.is_super_admin === true || req.tenant?.isAdmin === true) return next();
+        try {
+            const orgIds = Array.isArray(req.tenant?.organizationIds)
+                ? req.tenant.organizationIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+                : [];
+            const activeOrg = Number(req.tenant?.primaryOrganizationId);
+            const scopedOrgs = Number.isFinite(activeOrg) && activeOrg > 0 ? [activeOrg] : orgIds;
+            const membership = await pool.query(
+                `SELECT 1
+                   FROM meu_backup_db.memberships m
+                   JOIN meu_backup_db.role_permissions rp ON rp.role_id = m.role_id
+                   JOIN meu_backup_db.permissions p ON p.id = rp.permission_id
+                  WHERE m.user_id = $1 AND m.is_active = TRUE
+                    AND p.key = 'cardapio:update'
+                    AND ($2::int[] IS NULL OR m.organization_id = ANY($2::int[]))
+                  LIMIT 1`,
+                [req.user.id, scopedOrgs.length ? scopedOrgs : null],
+            );
+            if (membership.rows.length) return next();
+        } catch (_) {
+            /* RBAC pode não existir no legado */
+        }
+        try {
+            const actor = await resolveActorScope(pool, req.user);
+            const barIds = await resolveAccessibleBarIds(pool, actor);
+            const ids = Array.isArray(barIds) ? barIds : (req.tenant?.establishmentIds || []);
+            if (ids.length) {
+                const uep = await pool.query(
+                    `SELECT 1
+                       FROM meu_backup_db.user_establishment_permissions
+                      WHERE user_id = $1 AND is_active = TRUE AND establishment_id = ANY($2::int[])
+                        AND (can_create_cardapio IS TRUE OR can_edit_cardapio IS TRUE)
+                      LIMIT 1`,
+                    [req.user.id, ids],
+                );
+                if (uep.rows.length) return next();
+            }
+        } catch (_) {
+            /* UEP ausente */
+        }
+        return res.status(403).json({ error: 'Acesso somente leitura.' });
     }
 
     function isFeaturedFlag(value) {
@@ -426,9 +506,38 @@ module.exports = (pool) => {
     // Rota para deletar imagem da galeria (verifica uso antes de deletar)
     // NOTA: Esta rota está obsoleta. Use /api/images/:imageId (DELETE) em routes/images.js
     // Mantida apenas para compatibilidade com código legado
-    router.delete('/gallery/images/:filename', async (req, res) => {
+    router.delete('/gallery/images/:filename', requireLegacyMediaUser, requireLegacyMediaWrite, async (req, res) => {
         try {
             const { filename } = req.params;
+            {
+                const scoped = await resolveActorBarIds(pool, req.user);
+                if (Array.isArray(scoped.barIds)) {
+                    if (!scoped.barIds.length) {
+                        return res.status(404).json({ error: 'Imagem não encontrada' });
+                    }
+                    const likeFilename = escapeLikePattern(filename);
+                    const owned = await pool.query(
+                        `SELECT 1 FROM menu_items
+                          WHERE deleted_at IS NULL AND barid = ANY($1::int[])
+                            AND (imageurl = $2 OR imageurl LIKE '%' || $3 || '%' ESCAPE '\\')
+                          LIMIT 1`,
+                        [scoped.barIds, filename, likeFilename]
+                    );
+                    const ownedBar = owned.rows.length ? owned : await pool.query(
+                        `SELECT 1 FROM bars
+                          WHERE id = ANY($1::int[])
+                            AND (logourl = $2 OR coverimageurl = $2 OR popupimageurl = $2
+                              OR logourl LIKE '%' || $3 || '%' ESCAPE '\\'
+                              OR coverimageurl LIKE '%' || $3 || '%' ESCAPE '\\'
+                              OR popupimageurl LIKE '%' || $3 || '%' ESCAPE '\\')
+                          LIMIT 1`,
+                        [scoped.barIds, filename, likeFilename]
+                    );
+                    if (!ownedBar.rows.length) {
+                        return res.status(404).json({ error: 'Imagem não encontrada' });
+                    }
+                }
+            }
             
             console.log(`🗑️ [GALLERY] Tentando deletar imagem: ${filename}`);
             console.log(`⚠️ [GALLERY] Esta rota está obsoleta. Use /api/images/:imageId (DELETE) em vez disso.`);
@@ -437,9 +546,9 @@ module.exports = (pool) => {
             const itemsUsingImage = await pool.query(`
                 SELECT COUNT(*) as count
                 FROM menu_items
-                WHERE (imageurl = $1 OR imageurl LIKE $2)
+                WHERE (imageurl = $1 OR imageurl LIKE '%' || $2 || '%' ESCAPE '\\')
                   AND deleted_at IS NULL
-            `, [filename, `%${filename}`]);
+            `, [filename, escapeLikePattern(filename)]);
             
             const itemsCount = parseInt(itemsUsingImage.rows[0].count || 0);
             
@@ -447,10 +556,10 @@ module.exports = (pool) => {
             const barsUsingImage = await pool.query(`
                 SELECT COUNT(*) as count
                 FROM bars
-                WHERE logourl = $1 OR logourl LIKE $2
-                   OR coverimageurl = $1 OR coverimageurl LIKE $2
-                   OR popupimageurl = $1 OR popupimageurl LIKE $2
-            `, [filename, `%${filename}`]);
+                WHERE logourl = $1 OR logourl LIKE '%' || $2 || '%' ESCAPE '\\'
+                   OR coverimageurl = $1 OR coverimageurl LIKE '%' || $2 || '%' ESCAPE '\\'
+                   OR popupimageurl = $1 OR popupimageurl LIKE '%' || $2 || '%' ESCAPE '\\'
+            `, [filename, escapeLikePattern(filename)]);
             
             const barsCount = parseInt(barsUsingImage.rows[0].count || 0);
             
@@ -487,17 +596,19 @@ module.exports = (pool) => {
                 // Checar uso por URL e por path (quando aparece URL encoded)
                 const targetUrl = img.url;
                 const encodedObjPath = encodeURIComponent(img.filename || filename);
+                const likeEncoded = escapeLikePattern(encodedObjPath);
+                const likeName = escapeLikePattern(filename);
 
                 const itemsUsingImage = await pool.query(`
                     SELECT COUNT(*) as count
                     FROM menu_items
                     WHERE (
                         (imageurl = $1) OR
-                        (imageurl LIKE '%' || $2 || '%') OR
-                        (imageurl LIKE '%' || $3 || '%')
+                        (imageurl LIKE '%' || $2 || '%' ESCAPE '\\') OR
+                        (imageurl LIKE '%' || $3 || '%' ESCAPE '\\')
                     )
                       AND deleted_at IS NULL
-                `, [targetUrl, encodedObjPath, filename]);
+                `, [targetUrl, likeEncoded, likeName]);
                 
                 const itemsCount = parseInt(itemsUsingImage.rows[0].count || 0);
 
@@ -505,11 +616,11 @@ module.exports = (pool) => {
                     SELECT COUNT(*) as count
                     FROM bars
                     WHERE (
-                        (logourl = $1 OR logourl LIKE '%' || $2 || '%' OR logourl LIKE '%' || $3 || '%')
-                        OR (coverimageurl = $1 OR coverimageurl LIKE '%' || $2 || '%' OR coverimageurl LIKE '%' || $3 || '%')
-                        OR (popupimageurl = $1 OR popupimageurl LIKE '%' || $2 || '%' OR popupimageurl LIKE '%' || $3 || '%')
+                        (logourl = $1 OR logourl LIKE '%' || $2 || '%' ESCAPE '\\' OR logourl LIKE '%' || $3 || '%' ESCAPE '\\')
+                        OR (coverimageurl = $1 OR coverimageurl LIKE '%' || $2 || '%' ESCAPE '\\' OR coverimageurl LIKE '%' || $3 || '%' ESCAPE '\\')
+                        OR (popupimageurl = $1 OR popupimageurl LIKE '%' || $2 || '%' ESCAPE '\\' OR popupimageurl LIKE '%' || $3 || '%' ESCAPE '\\')
                     )
-                `, [targetUrl, encodedObjPath, filename]);
+                `, [targetUrl, likeEncoded, likeName]);
 
                 const barsCount = parseInt(barsUsingImage.rows[0].count || 0);
                 const totalUsage2 = itemsCount + barsCount;
@@ -539,22 +650,22 @@ module.exports = (pool) => {
                 SELECT COUNT(*) as count
                 FROM menu_items
                 WHERE (
-                    imageurl LIKE '%' || $1 || '%'
+                    imageurl LIKE '%' || $1 || '%' ESCAPE '\\'
                     OR imageurl = $2
                 )
                   AND deleted_at IS NULL
-            `, [encodedObjPath, filename]);
+            `, [escapeLikePattern(encodedObjPath), filename]);
             const itemsCount2 = parseInt(itemsUsingByPath.rows[0].count || 0);
 
             const barsUsingByPath = await pool.query(`
                 SELECT COUNT(*) as count
                 FROM bars
                 WHERE (
-                    logourl LIKE '%' || $1 || '%' OR logourl = $2
-                    OR coverimageurl LIKE '%' || $1 || '%' OR coverimageurl = $2
-                    OR popupimageurl LIKE '%' || $1 || '%' OR popupimageurl = $2
+                    logourl LIKE '%' || $1 || '%' ESCAPE '\\' OR logourl = $2
+                    OR coverimageurl LIKE '%' || $1 || '%' ESCAPE '\\' OR coverimageurl = $2
+                    OR popupimageurl LIKE '%' || $1 || '%' ESCAPE '\\' OR popupimageurl = $2
                 )
-            `, [encodedObjPath, filename]);
+            `, [escapeLikePattern(encodedObjPath), filename]);
             const barsCount2 = parseInt(barsUsingByPath.rows[0].count || 0);
             const totalUsage3 = itemsCount2 + barsCount2;
 
@@ -591,7 +702,7 @@ module.exports = (pool) => {
         }
     });
     
-    router.get('/gallery/images', limiter60PerMin, async (req, res) => {
+    router.get('/gallery/images', limiter60PerMin, requireLegacyMediaUser, async (req, res) => {
         try {
             console.log('🖼️ [GALLERY] Endpoint chamado - Buscando imagens da galeria...');
             const images = [];
@@ -600,12 +711,44 @@ module.exports = (pool) => {
             const page = Math.max(parseInt(String(req.query.page || '1'), 10) || 1, 1);
             const limitRaw = parseInt(String(req.query.limit || '30'), 10) || 30;
             const limit = Math.min(Math.max(limitRaw, 1), 2000);
+            const scoped = await resolveActorBarIds(pool, req.user);
+            const scopedBarIds = scoped.barIds;
+            const scopedOrgIds = scoped.organizationIds;
+            if (Array.isArray(scopedBarIds) && !scopedBarIds.length) {
+                return res.json({ data: [], page, limit, total: 0, totalPages: 1, images: [], success: true });
+            }
 
             // Buscar imagens da tabela cardapio_images (mais recentes primeiro)
             // Usar try-catch para caso a tabela não exista ou tenha problemas
             let cardapioImagesResult = { rows: [] };
             try {
-                cardapioImagesResult = await pool.query(`
+                cardapioImagesResult = Array.isArray(scopedBarIds)
+                    ? await pool.query(`
+                    SELECT 
+                        id,
+                        filename,
+                        url,
+                        uploaded_at as created_at,
+                        'cardapio_image' as source_type,
+                        'general' as image_type
+                    FROM cardapio_images
+                    WHERE filename IS NOT NULL 
+                      AND filename != ''
+                      AND filename != ' '
+                      AND filename != 'null'
+                      AND (
+                        (
+                          organization_id = ANY($1::int[])
+                          AND (bar_id IS NULL OR bar_id = ANY($2::int[]))
+                        )
+                        OR (
+                          organization_id IS NULL
+                          AND bar_id = ANY($2::int[])
+                        )
+                      )
+                    ORDER BY uploaded_at DESC
+                `, [scopedOrgIds && scopedOrgIds.length ? scopedOrgIds : [-1], scopedBarIds])
+                    : await pool.query(`
                     SELECT 
                         id,
                         filename,
@@ -622,7 +765,10 @@ module.exports = (pool) => {
                 `);
             } catch (cardapioError) {
                 console.warn('⚠️ [GALLERY] Erro ao buscar de cardapio_images (tabela pode não existir):', cardapioError.message);
-                // Continuar sem as imagens de cardapio_images
+                if (cardapioError && cardapioError.code === '42703' && Array.isArray(scopedBarIds)) {
+                    // Sem colunas de tenant, entity_id sozinho vaza casa de outra org.
+                    cardapioImagesResult = { rows: [] };
+                }
             }
 
             console.log(`📊 [GALLERY] Encontradas ${cardapioImagesResult.rows.length} imagens na tabela cardapio_images`);
@@ -656,7 +802,25 @@ module.exports = (pool) => {
             });
 
             // Buscar imagens de menu_items
-            const itemsResult = await pool.query(`
+            const itemsResult = Array.isArray(scopedBarIds)
+                ? await pool.query(`
+                SELECT DISTINCT 
+                    imageurl,
+                    'menu_item' as source_type,
+                    'item' as image_type,
+                    COUNT(*) as usage_count,
+                    MIN(id) as first_item_id
+                FROM menu_items
+                WHERE imageurl IS NOT NULL 
+                  AND imageurl != ''
+                  AND imageurl != ' '
+                  AND imageurl != 'null'
+                  AND (deleted_at IS NULL)
+                  AND barid = ANY($1::int[])
+                GROUP BY imageurl
+                ORDER BY imageurl
+            `, [scopedBarIds])
+                : await pool.query(`
                 SELECT DISTINCT 
                     imageurl,
                     'menu_item' as source_type,
@@ -725,7 +889,21 @@ module.exports = (pool) => {
             });
 
             // Buscar imagens de bars
-            const barsResult = await pool.query(`
+            const barsResult = Array.isArray(scopedBarIds)
+                ? await pool.query(`
+                SELECT 
+                    logourl,
+                    coverimageurl,
+                    popupimageurl,
+                    id as bar_id,
+                    name as bar_name
+                FROM bars
+                WHERE id = ANY($1::int[])
+                  AND ((logourl IS NOT NULL AND logourl != '' AND logourl != ' ' AND logourl != 'null')
+                   OR (coverimageurl IS NOT NULL AND coverimageurl != '' AND coverimageurl != ' ' AND coverimageurl != 'null')
+                   OR (popupimageurl IS NOT NULL AND popupimageurl != '' AND popupimageurl != ' ' AND popupimageurl != 'null'))
+            `, [scopedBarIds])
+                : await pool.query(`
                 SELECT 
                     logourl,
                     coverimageurl,
@@ -865,6 +1043,9 @@ module.exports = (pool) => {
 
             // Incluir todos os objetos em cardapio/items/ do Firebase Storage (não só os referenciados no DB)
             try {
+                if (!scoped.actor.isSuperAdmin) {
+                    throw new Error('lista global do storage omitida para acervo isolado por tenant');
+                }
                 const firebaseStorage = require('../services/firebaseStorageAdminService');
                 const maxList = Math.min(10000, Math.max(limit * 10, 5000));
                 const firebasePaths = await firebaseStorage.listCardapioItemObjectPaths({
@@ -930,7 +1111,7 @@ module.exports = (pool) => {
             const data = images.slice(start, start + limit);
 
             // Resposta cacheável por pouco tempo (a lista muda com alguma frequência no admin).
-            res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120, stale-while-revalidate=300');
+            res.setHeader('Cache-Control', 'private, no-store');
 
             // Formato novo + compatibilidade (images)
             res.json({
@@ -951,13 +1132,26 @@ module.exports = (pool) => {
 
     // Detalhar onde uma imagem está sendo usada (itens + bares)
     // Aceita filename (objectPath) OU URL (Firebase/Cloudinary) OU pedaço (contém)
-    router.get('/gallery/usage/:value', async (req, res) => {
+    router.get('/gallery/usage/:value', requireLegacyMediaUser, async (req, res) => {
         try {
             const raw = String(req.params.value || '').trim();
             if (!raw) return res.status(400).json({ error: 'value é obrigatório' });
 
             const value = raw;
             const valueEncoded = encodeURIComponent(value);
+            const likeValue = escapeLikePattern(value);
+            const likeEncoded = escapeLikePattern(valueEncoded);
+            const likeFilename = escapeLikePattern(extractFilename(value) || '');
+            const scopedUsage = await resolveActorBarIds(pool, req.user);
+            const usageBarIds = scopedUsage.barIds;
+            if (Array.isArray(usageBarIds) && !usageBarIds.length) {
+                return res.json({
+                    success: true,
+                    value,
+                    matches: { items: [], bars: [] },
+                    counts: { items: 0, bars: 0, total: 0 },
+                });
+            }
 
             // Itens do cardápio
             const items = await pool.query(
@@ -969,14 +1163,17 @@ module.exports = (pool) => {
                   AND mi.imageurl IS NOT NULL
                   AND (
                     mi.imageurl = $1
-                    OR mi.imageurl LIKE '%' || $1 || '%'
-                    OR mi.imageurl LIKE '%' || $2 || '%'
-                    OR mi.imageurl LIKE '%' || $3 || '%'
+                    OR mi.imageurl LIKE '%' || $2 || '%' ESCAPE '\\'
+                    OR mi.imageurl LIKE '%' || $3 || '%' ESCAPE '\\'
+                    OR mi.imageurl LIKE '%' || $4 || '%' ESCAPE '\\'
                   )
+                  ${Array.isArray(usageBarIds) ? 'AND mi.barid = ANY($5::int[])' : ''}
                 ORDER BY mi.id DESC
                 LIMIT 500
                 `,
-                [value, valueEncoded, extractFilename(value)],
+                Array.isArray(usageBarIds)
+                    ? [value, likeValue, likeEncoded, likeFilename, usageBarIds]
+                    : [value, likeValue, likeEncoded, likeFilename],
             );
 
             // Bares (logo/capa/popup)
@@ -987,16 +1184,20 @@ module.exports = (pool) => {
                        coverimageurl as "coverImageUrl",
                        popupimageurl as "popupImageUrl"
                 FROM bars
-                WHERE
-                  (logourl IS NOT NULL AND (logourl = $1 OR logourl LIKE '%' || $1 || '%' OR logourl LIKE '%' || $2 || '%' OR logourl LIKE '%' || $3 || '%'))
+                WHERE (
+                  (logourl IS NOT NULL AND (logourl = $1 OR logourl LIKE '%' || $2 || '%' ESCAPE '\\' OR logourl LIKE '%' || $3 || '%' ESCAPE '\\' OR logourl LIKE '%' || $4 || '%' ESCAPE '\\'))
                   OR
-                  (coverimageurl IS NOT NULL AND (coverimageurl = $1 OR coverimageurl LIKE '%' || $1 || '%' OR coverimageurl LIKE '%' || $2 || '%' OR coverimageurl LIKE '%' || $3 || '%'))
+                  (coverimageurl IS NOT NULL AND (coverimageurl = $1 OR coverimageurl LIKE '%' || $2 || '%' ESCAPE '\\' OR coverimageurl LIKE '%' || $3 || '%' ESCAPE '\\' OR coverimageurl LIKE '%' || $4 || '%' ESCAPE '\\'))
                   OR
-                  (popupimageurl IS NOT NULL AND (popupimageurl = $1 OR popupimageurl LIKE '%' || $1 || '%' OR popupimageurl LIKE '%' || $2 || '%' OR popupimageurl LIKE '%' || $3 || '%'))
+                  (popupimageurl IS NOT NULL AND (popupimageurl = $1 OR popupimageurl LIKE '%' || $2 || '%' ESCAPE '\\' OR popupimageurl LIKE '%' || $3 || '%' ESCAPE '\\' OR popupimageurl LIKE '%' || $4 || '%' ESCAPE '\\'))
+                )
+                  ${Array.isArray(usageBarIds) ? 'AND id = ANY($5::int[])' : ''}
                 ORDER BY id DESC
                 LIMIT 200
                 `,
-                [value, valueEncoded, extractFilename(value)],
+                Array.isArray(usageBarIds)
+                    ? [value, likeValue, likeEncoded, likeFilename, usageBarIds]
+                    : [value, likeValue, likeEncoded, likeFilename],
             );
 
             return res.json({
@@ -1020,13 +1221,30 @@ module.exports = (pool) => {
 
     // Substituir uma imagem por outra no banco (atualiza referências em menu_items e bars)
     // from/to podem ser URL completa ou filename/objectPath.
-    router.post('/gallery/replace', async (req, res) => {
+    router.post('/gallery/replace', requireLegacyMediaUser, requireLegacyMediaWrite, async (req, res) => {
         const { from, to } = req.body || {};
         const fromVal = String(from || '').trim();
         const toVal = String(to || '').trim();
 
         if (!fromVal || !toVal) {
             return res.status(400).json({ error: '`from` e `to` são obrigatórios.' });
+        }
+        const extractedTo = extractFilename(toVal) || toVal;
+        const toPath = normalizePublicImagePath(
+            String(toVal).includes('/') && !String(toVal).includes('://') ? toVal : extractedTo,
+        );
+        if (!toPath) {
+            return res.status(400).json({ error: 'Destino de substituição inválido.' });
+        }
+        const toFolder = toPath.includes('/') ? toPath.slice(0, toPath.lastIndexOf('/')) : '';
+        if (toFolder && !normalizeSharedMediaFolder(toFolder)) {
+            return res.status(400).json({ error: 'Destino fora do acervo compartilhado.' });
+        }
+
+        const scopedReplace = await resolveActorBarIds(pool, req.user);
+        const replaceBarIds = scopedReplace.barIds;
+        if (Array.isArray(replaceBarIds) && !replaceBarIds.length) {
+            return res.status(403).json({ error: 'Acesso negado ao acervo.' });
         }
 
         const client = await pool.connect();
@@ -1036,6 +1254,14 @@ module.exports = (pool) => {
             // Atualizar menu_items.imageurl (match exato ou contém filename)
             const fromFilename = extractFilename(fromVal);
             const fromEncoded = encodeURIComponent(fromFilename || fromVal);
+            const likeFilename = escapeLikePattern(fromFilename || fromVal);
+            const likeEncoded = escapeLikePattern(fromEncoded);
+
+            const replaceScopeSql = Array.isArray(replaceBarIds) ? ' AND barid = ANY($5::int[])' : '';
+            const replaceBarScopeSql = Array.isArray(replaceBarIds) ? ' AND id = ANY($5::int[])' : '';
+            const replaceParams = Array.isArray(replaceBarIds)
+                ? [toVal, fromVal, likeFilename, likeEncoded, replaceBarIds]
+                : [toVal, fromVal, likeFilename, likeEncoded];
 
             const itemsResult = await client.query(
                 `
@@ -1045,11 +1271,11 @@ module.exports = (pool) => {
                   AND imageurl IS NOT NULL
                   AND (
                     imageurl = $2
-                    OR imageurl LIKE '%' || $3 || '%'
-                    OR imageurl LIKE '%' || $4 || '%'
-                  )
+                    OR imageurl LIKE '%' || $3 || '%' ESCAPE '\\'
+                    OR imageurl LIKE '%' || $4 || '%' ESCAPE '\\'
+                  )${replaceScopeSql}
                 `,
-                [toVal, fromVal, fromFilename || fromVal, fromEncoded],
+                replaceParams,
             );
 
             // Atualizar bars (logo/capa/popup)
@@ -1058,27 +1284,27 @@ module.exports = (pool) => {
                 UPDATE bars
                 SET logourl = $1
                 WHERE logourl IS NOT NULL
-                  AND (logourl = $2 OR logourl LIKE '%' || $3 || '%' OR logourl LIKE '%' || $4 || '%')
+                  AND (logourl = $2 OR logourl LIKE '%' || $3 || '%' ESCAPE '\\' OR logourl LIKE '%' || $4 || '%' ESCAPE '\\')${replaceBarScopeSql}
                 `,
-                [toVal, fromVal, fromFilename || fromVal, fromEncoded],
+                replaceParams,
             );
             const barsCover = await client.query(
                 `
                 UPDATE bars
                 SET coverimageurl = $1
                 WHERE coverimageurl IS NOT NULL
-                  AND (coverimageurl = $2 OR coverimageurl LIKE '%' || $3 || '%' OR coverimageurl LIKE '%' || $4 || '%')
+                  AND (coverimageurl = $2 OR coverimageurl LIKE '%' || $3 || '%' ESCAPE '\\' OR coverimageurl LIKE '%' || $4 || '%' ESCAPE '\\')${replaceBarScopeSql}
                 `,
-                [toVal, fromVal, fromFilename || fromVal, fromEncoded],
+                replaceParams,
             );
             const barsPopup = await client.query(
                 `
                 UPDATE bars
                 SET popupimageurl = $1
                 WHERE popupimageurl IS NOT NULL
-                  AND (popupimageurl = $2 OR popupimageurl LIKE '%' || $3 || '%' OR popupimageurl LIKE '%' || $4 || '%')
+                  AND (popupimageurl = $2 OR popupimageurl LIKE '%' || $3 || '%' ESCAPE '\\' OR popupimageurl LIKE '%' || $4 || '%' ESCAPE '\\')${replaceBarScopeSql}
                 `,
-                [toVal, fromVal, fromFilename || fromVal, fromEncoded],
+                replaceParams,
             );
 
             await client.query('COMMIT');
@@ -1108,8 +1334,10 @@ module.exports = (pool) => {
         }
     });
 
-    // Rota para criar um novo estabelecimento
-    router.post('/bars', authenticateToken, async (req, res) => {
+    router.post('/bars', authenticateToken, requireCardapioWrite, async (req, res) => {
+        if (!(await actorCanCreateHouse(pool, req))) {
+            return res.status(403).json({ error: 'Somente administrador da organização pode criar casas.' });
+        }
         const { 
             name, slug, description, logoUrl, coverImageUrl, coverImages, address, rating, 
             reviewsCount, latitude, longitude, amenities, popupImageUrl,
@@ -1513,7 +1741,7 @@ module.exports = (pool) => {
     });
 
     // Rota para atualizar um estabelecimento
-    router.put('/bars/:id', authenticateToken, async (req, res) => {
+    router.put('/bars/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         const { 
             name, slug, description, logoUrl, coverImageUrl, coverImages, address, rating, 
@@ -1650,7 +1878,7 @@ module.exports = (pool) => {
     });
 
     // Rota para deletar um estabelecimento
-    router.delete('/bars/:id', authenticateToken, async (req, res) => {
+    router.delete('/bars/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         try {
             if (!(await assertBarInActorScope(req, res, id))) return;
@@ -1663,7 +1891,7 @@ module.exports = (pool) => {
     });
 
     // Rotas para Categorias
-    router.post('/categories', authenticateToken, async (req, res) => {
+    router.post('/categories', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { barId, name, order } = req.body;
         try {
             if (!(await assertBarInActorScope(req, res, barId))) return;
@@ -1765,7 +1993,7 @@ module.exports = (pool) => {
         }
     });
 
-    router.put('/categories/:id', authenticateToken, async (req, res) => {
+    router.put('/categories/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         const { barId, name, order } = req.body;
         const cleanName = emptyToNull(name);
@@ -1796,7 +2024,7 @@ module.exports = (pool) => {
         }
     });
 
-    router.delete('/categories/:id', authenticateToken, async (req, res) => {
+    router.delete('/categories/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         try {
             const existing = await pool.query('SELECT barid FROM menu_categories WHERE id = $1', [id]);
@@ -1934,7 +2162,7 @@ module.exports = (pool) => {
     });
 
     // Criar nova subcategoria (atualizando itens existentes ou criando novos)
-    router.post('/subcategories', authenticateToken, async (req, res) => {
+    router.post('/subcategories', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { name, categoryId, barId, order } = req.body;
         const trimmedName = String(name || '').trim();
         
@@ -2060,7 +2288,7 @@ module.exports = (pool) => {
     });
 
     // Atualizar subcategoria (renomear): mantém os itens, só troca o nome em todos eles.
-    router.put('/subcategories/:id', authenticateToken, async (req, res) => {
+    router.put('/subcategories/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         const { name, order } = req.body;
 
@@ -2114,7 +2342,7 @@ module.exports = (pool) => {
     });
 
     // Excluir subcategoria
-    router.delete('/subcategories/:id', authenticateToken, async (req, res) => {
+    router.delete('/subcategories/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
 
         try {
@@ -2165,7 +2393,7 @@ module.exports = (pool) => {
     });
 
     // Reordenar subcategorias de uma categoria (atualiza apenas subcategory_order; não mexe em "order" dos itens)
-    router.put('/subcategories/reorder/:categoryId', authenticateToken, async (req, res) => {
+    router.put('/subcategories/reorder/:categoryId', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { categoryId } = req.params;
         const { subcategoryNames } = req.body; // Array de nomes na nova ordem
 
@@ -2250,7 +2478,7 @@ module.exports = (pool) => {
     // ============================================
 
     // Rotas para Itens
-    router.post('/items', authenticateToken, async (req, res) => {
+    router.post('/items', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { name, description, price, imageUrl, categoryId, barId, subCategory, order, toppings, seals } = req.body;
         if (!(await assertBarInActorScope(req, res, barId))) return;
         const organizationId = await resolveOrganizationIdForBar(
@@ -2611,6 +2839,72 @@ module.exports = (pool) => {
     });
 
     // Rota para buscar um item específico
+    // Lixeira precisa vir antes de /items/:id para não tratar "trash" como id.
+    router.get('/items/trash', authenticateToken, async (req, res) => {
+        try {
+            const actor = await resolveActorScope(pool, req.user);
+            const barIds = await resolveAccessibleBarIds(pool, actor);
+            const params = [];
+            let scopeSql = '';
+            if (Array.isArray(barIds)) {
+                if (!barIds.length) {
+                    return res.json({
+                        success: true,
+                        items: [],
+                        total: 0,
+                        itemsExpiringSoon: 0,
+                    });
+                }
+                params.push(barIds);
+                scopeSql = ' AND mi.barid = ANY($1::int[])';
+            }
+            const query = `
+                SELECT 
+                    mi.id, 
+                    mi.name, 
+                    mi.description, 
+                    mi.price, 
+                    mi.imageurl as "imageUrl",
+                    mi.categoryid as "categoryId", 
+                    mi.barid as "barId", 
+                    mi."order", 
+                    mc.name as category,
+                    mi.subcategory as "subCategoryName",
+                    mi.deleted_at,
+                    CASE 
+                        WHEN mi.deleted_at IS NULL THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (NOW() - mi.deleted_at)) / 86400
+                    END as days_deleted,
+                    CASE 
+                        WHEN mi.visible IS NULL THEN 1
+                        ELSE (mi.visible::int)
+                    END AS visible
+                FROM menu_items mi 
+                LEFT JOIN menu_categories mc ON mi.categoryid = mc.id
+                WHERE mi.deleted_at IS NOT NULL${scopeSql}
+                ORDER BY mi.deleted_at DESC
+            `;
+
+            const result = await pool.query(query, params);
+
+            const items = result.rows.map((item) => ({
+                ...item,
+                daysDeleted: item.days_deleted ? Math.floor(item.days_deleted) : 0,
+                canRestore: item.days_deleted ? item.days_deleted < 30 : true
+            }));
+
+            res.json({
+                success: true,
+                items: items,
+                total: items.length,
+                itemsExpiringSoon: items.filter(item => item.daysDeleted >= 25 && item.daysDeleted < 30).length
+            });
+        } catch (error) {
+            console.error('Erro ao listar itens da lixeira:', error);
+            res.status(500).json({ error: 'Erro ao listar itens da lixeira.', details: error.message });
+        }
+    });
+
     router.get('/items/:id', async (req, res) => {
         const { id } = req.params;
         try {
@@ -2637,7 +2931,9 @@ module.exports = (pool) => {
                     mi."order", 
                     mc.name as category,
                     mi.subcategory as "subCategoryName",
-                    mi.seals
+                    mi.seals,
+                    mi.deleted_at,
+                    mi.visible
                 FROM menu_items mi 
                 JOIN menu_categories mc ON mi.categoryid = mc.id
                 WHERE mi.id = $1
@@ -2652,7 +2948,9 @@ module.exports = (pool) => {
                     mi.barid as "barId", 
                     mi."order", 
                     mc.name as category,
-                    mi.subcategory as "subCategoryName"
+                    mi.subcategory as "subCategoryName",
+                    mi.deleted_at,
+                    mi.visible
                 FROM menu_items mi 
                 JOIN menu_categories mc ON mi.categoryid = mc.id
                 WHERE mi.id = $1
@@ -2663,6 +2961,14 @@ module.exports = (pool) => {
                 return res.status(404).json({ error: 'Item não encontrado.' });
             }
             const item = itemsResult.rows[0];
+            const isDeleted = item.deleted_at != null;
+            const isHidden = item.visible === false || item.visible === 0;
+            if (isDeleted || isHidden) {
+                if (!req.user) {
+                    return res.status(404).json({ error: 'Item não encontrado.' });
+                }
+                if (!(await assertBarInActorScope(req, res, item.barId))) return;
+            }
             const apiBase = getPublicApiBaseUrl(req);
             const toppingsResult = await pool.query('SELECT t.id, t.name, t.price FROM toppings t JOIN item_toppings it ON t.id = it.topping_id WHERE it.item_id = $1', [id]);
             
@@ -2723,7 +3029,7 @@ module.exports = (pool) => {
     });
 
     // Rota para atualizar um item
-    router.put('/items/:id', authenticateToken, async (req, res) => {
+    router.put('/items/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         const { name, description, price, imageUrl, categoryId, barId, subCategory, order, toppings, seals } = req.body;
 
@@ -2887,19 +3193,20 @@ module.exports = (pool) => {
     // ============================================
     // NOVO: Rota para alternar visibilidade de um item (ocultar/mostrar)
     // ============================================
-    router.patch('/items/:id/visibility', async (req, res) => {
+    router.patch('/items/:id/visibility', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         const { visible } = req.body; // true (1) ou false (0)
         
         try {
             // Verificar se o item existe
-            const itemsResult = await pool.query('SELECT id, name, visible FROM menu_items WHERE id = $1', [id]);
+            const itemsResult = await pool.query('SELECT id, name, visible, barid FROM menu_items WHERE id = $1', [id]);
             
             if (itemsResult.rows.length === 0) {
                 return res.status(404).json({ error: 'Item não encontrado.' });
             }
             
             const currentItem = itemsResult.rows[0];
+            if (!(await assertBarInActorScope(req, res, currentItem.barid))) return;
             const currentVisible = currentItem.visible === true || currentItem.visible === 1;
             const newVisibility = visible !== undefined ? Boolean(visible) : !currentVisible;
             
@@ -2936,7 +3243,7 @@ module.exports = (pool) => {
     });
     
     // Rota para deletar um item (soft delete - vai para lixeira)
-    router.delete('/items/:id', authenticateToken, async (req, res) => {
+    router.delete('/items/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         const { permanent } = req.query; // Se permanent=true, exclui permanentemente
         
@@ -2977,64 +3284,14 @@ module.exports = (pool) => {
         }
     });
 
-    // Rota para listar itens deletados (lixeira)
-    router.get('/items/trash', async (req, res) => {
-        try {
-            const query = `
-                SELECT 
-                    mi.id, 
-                    mi.name, 
-                    mi.description, 
-                    mi.price, 
-                    mi.imageurl as "imageUrl",
-                    mi.categoryid as "categoryId", 
-                    mi.barid as "barId", 
-                    mi."order", 
-                    mc.name as category,
-                    mi.subcategory as "subCategoryName",
-                    mi.deleted_at,
-                    CASE 
-                        WHEN mi.deleted_at IS NULL THEN NULL
-                        ELSE EXTRACT(EPOCH FROM (NOW() - mi.deleted_at)) / 86400
-                    END as days_deleted,
-                    CASE 
-                        WHEN mi.visible IS NULL THEN 1
-                        ELSE (mi.visible::int)
-                    END AS visible
-                FROM menu_items mi 
-                LEFT JOIN menu_categories mc ON mi.categoryid = mc.id
-                WHERE mi.deleted_at IS NOT NULL
-                ORDER BY mi.deleted_at DESC
-            `;
-            
-            const result = await pool.query(query);
-            
-            const items = result.rows.map((item) => ({
-                ...item,
-                daysDeleted: item.days_deleted ? Math.floor(item.days_deleted) : 0,
-                canRestore: item.days_deleted ? item.days_deleted < 30 : true
-            }));
-            
-            res.json({
-                success: true,
-                items: items,
-                total: items.length,
-                itemsExpiringSoon: items.filter(item => item.daysDeleted >= 25 && item.daysDeleted < 30).length
-            });
-        } catch (error) {
-            console.error('Erro ao listar itens da lixeira:', error);
-            res.status(500).json({ error: 'Erro ao listar itens da lixeira.', details: error.message });
-        }
-    });
-
     // Rota para restaurar item da lixeira
-    router.patch('/items/:id/restore', async (req, res) => {
+    router.patch('/items/:id/restore', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { id } = req.params;
         
         try {
             // Verificar se o item existe e está deletado
             const checkResult = await pool.query(
-                'SELECT id, name, deleted_at FROM menu_items WHERE id = $1',
+                'SELECT id, name, deleted_at, barid FROM menu_items WHERE id = $1',
                 [id]
             );
             
@@ -3043,6 +3300,7 @@ module.exports = (pool) => {
             }
             
             const item = checkResult.rows[0];
+            if (!(await assertBarInActorScope(req, res, item.barid))) return;
             
             if (item.deleted_at === null) {
                 return res.status(400).json({ error: 'Item não está na lixeira. Ele já está ativo.' });
@@ -3085,10 +3343,22 @@ module.exports = (pool) => {
         try {
             const barId = req.query.barId || req.query.bar_id || null;
             const categoryId = req.query.categoryId || req.query.category_id || null;
-            const rows = await listPauseSchedules(pool, {
+            if (!req.user && !barId) {
+                return res.status(403).json({ error: 'Não autenticado' });
+            }
+            if (req.user && barId && !(await assertBarInActorScope(req, res, barId))) return;
+            let rows = await listPauseSchedules(pool, {
                 barId: barId ? Number(barId) : undefined,
                 categoryId: categoryId ? Number(categoryId) : undefined,
             });
+            if (req.user && !barId) {
+                const actor = await resolveActorScope(pool, req.user);
+                const barIds = await resolveAccessibleBarIds(pool, actor);
+                if (Array.isArray(barIds)) {
+                    const allowed = new Set(barIds.map(Number));
+                    rows = rows.filter((row) => allowed.has(Number(row.bar_id)));
+                }
+            }
             res.json(rows);
         } catch (error) {
             console.error('Erro ao listar pausas agendadas:', error);
@@ -3096,8 +3366,10 @@ module.exports = (pool) => {
         }
     });
 
-    router.post('/pause-schedules', async (req, res) => {
+    router.post('/pause-schedules', authenticateToken, requireCardapioWrite, async (req, res) => {
         try {
+            const barId = Number(req.body?.bar_id ?? req.body?.barId);
+            if (!(await assertBarInActorScope(req, res, barId))) return;
             const created = await createPauseSchedules(pool, req.body);
             res.status(201).json({ schedules: created });
         } catch (error) {
@@ -3106,9 +3378,17 @@ module.exports = (pool) => {
         }
     });
 
-    router.delete('/pause-schedules/:id', async (req, res) => {
+    router.delete('/pause-schedules/:id', authenticateToken, requireCardapioWrite, async (req, res) => {
         try {
             const id = Number(req.params.id);
+            const existing = await pool.query(
+                'SELECT id, bar_id FROM menu_pause_schedules WHERE id = $1',
+                [id],
+            );
+            if (!existing.rows.length) {
+                return res.status(404).json({ error: 'Regra não encontrada.' });
+            }
+            if (!(await assertBarInActorScope(req, res, existing.rows[0].bar_id))) return;
             const result = await pool.query(
                 'UPDATE menu_pause_schedules SET is_enabled = FALSE, updated_at = NOW() WHERE id = $1 RETURNING id',
                 [id],
@@ -3123,7 +3403,7 @@ module.exports = (pool) => {
         }
     });
 
-    router.post('/pause-schedules/apply', async (req, res) => {
+    router.post('/pause-schedules/apply', authenticateToken, requireCardapioWrite, async (req, res) => {
         const { mode, itemIds, windows } = req.body || {};
         const ids = Array.isArray(itemIds) ? itemIds.map(Number).filter((n) => n > 0) : [];
 
@@ -3133,6 +3413,7 @@ module.exports = (pool) => {
         if (mode !== 'permanent' && mode !== 'scheduled') {
             return res.status(400).json({ error: 'mode deve ser permanent ou scheduled.' });
         }
+        if (!(await assertMenuItemIdsInActorScope(req, res, ids))) return;
 
         try {
             const itemsResult = await pool.query(
@@ -3219,13 +3500,14 @@ module.exports = (pool) => {
         }
     });
 
-    router.post('/pause-schedules/clear-for-items', async (req, res) => {
+    router.post('/pause-schedules/clear-for-items', authenticateToken, requireCardapioWrite, async (req, res) => {
         const ids = Array.isArray(req.body?.itemIds)
             ? req.body.itemIds.map(Number).filter((n) => n > 0)
             : [];
         if (!ids.length) {
             return res.status(400).json({ error: 'itemIds é obrigatório.' });
         }
+        if (!(await assertMenuItemIdsInActorScope(req, res, ids))) return;
         try {
             const itemsResult = await pool.query(
                 `SELECT DISTINCT barid AS "barId", categoryid AS "categoryId",
@@ -3292,7 +3574,7 @@ module.exports = (pool) => {
         }
     });
 
-    router.put('/config/houses/:barId', authenticateToken, async (req, res) => {
+    router.put('/config/houses/:barId', authenticateToken, requireCardapioWrite, async (req, res) => {
         const barId = Number(req.params.barId);
         if (!Number.isFinite(barId) || barId <= 0) {
             return res.status(400).json({ error: 'Casa inválida.' });
@@ -3306,7 +3588,7 @@ module.exports = (pool) => {
         }
     });
 
-    router.post('/config/backups', authenticateToken, async (req, res) => {
+    router.post('/config/backups', authenticateToken, requireCardapioWrite, async (req, res) => {
         try {
             const organizations = await listMenuHouses(pool, req);
             const actor = await backupActor(req);
@@ -3344,7 +3626,7 @@ module.exports = (pool) => {
         }
     });
 
-    router.post('/config/houses/:barId/backups', authenticateToken, async (req, res) => {
+    router.post('/config/houses/:barId/backups', authenticateToken, requireCardapioWrite, async (req, res) => {
         const barId = Number(req.params.barId);
         try {
             if (!(await assertConfigHouse(req, res, barId))) return;
@@ -3373,7 +3655,7 @@ module.exports = (pool) => {
         }
     });
 
-    router.post('/config/houses/:barId/backups/:backupId/restore', authenticateToken, async (req, res) => {
+    router.post('/config/houses/:barId/backups/:backupId/restore', authenticateToken, requireCardapioWrite, async (req, res) => {
         const barId = Number(req.params.barId);
         const backupId = Number(req.params.backupId);
         if (req.body?.confirm !== true) {

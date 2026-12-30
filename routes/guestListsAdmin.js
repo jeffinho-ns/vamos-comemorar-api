@@ -3,6 +3,7 @@
 const express = require('express');
 const router = express.Router();
 const optionalAuth = require('../middleware/optionalAuth');
+const requireStaffUser = require('../tenancy/requireStaffUser');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
@@ -46,6 +47,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
   router.use(tenantMiddleware());
   router.use(requireModule('reservas'));
   router.use(reservasPermissionMiddleware);
+  router.use(requireStaffUser);
   /**
    * @route   GET /api/admin/guest-lists
    * @desc    Lista todas as reservas GRANDES futuras com listas de convidados
@@ -813,6 +815,13 @@ module.exports = (pool, checkAndAwardGifts = null) => {
         WHERE 
           LOWER(COALESCE(lr.client_name, rr.client_name)) LIKE LOWER($1)
       `, [`%${decodedOwnerName}%`]);
+
+      const scopedRows = [];
+      for (const row of searchResult.rows) {
+        const establishmentId = await resolveGuestListEstablishmentId(pool, row.guest_list_id);
+        if (canReadEstablishment(req, establishmentId)) scopedRows.push(row);
+      }
+      searchResult.rows = scopedRows;
       
       if (searchResult.rows.length === 0) {
         return res.status(404).json({ 

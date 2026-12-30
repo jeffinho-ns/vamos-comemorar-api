@@ -4,6 +4,8 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const tenantMiddleware = require('../tenancy/tenantMiddleware');
+const { actorCanAccessBarId, actorCanWriteLegacyMedia, resolveActorBarIds } = require('../services/establishmentMediaLegacyGuard');
 
 // Função helper para gerar slug a partir de string
 function generateSlug(text) {
@@ -22,11 +24,34 @@ function generateSlug(text) {
 const SCHEMA = 'meu_backup_db';
 
 module.exports = (pool) => {
+  function adminAuth(req, res, next) {
+    return auth(req, res, () => tenantMiddleware()(req, res, next));
+  }
+
+  async function assertExecutiveBarAccess(req, res, barId) {
+    if (!req.user) {
+      res.status(403).json({ error: 'Token é necessário' });
+      return false;
+    }
+    if (!(await actorCanAccessBarId(pool, req, barId))) {
+      res.status(403).json({ error: 'Acesso negado ao estabelecimento.' });
+      return false;
+    }
+    return true;
+  }
+
+  async function assertExecutiveWrite(req, res) {
+    if (!(await actorCanWriteLegacyMedia(pool, req))) {
+      res.status(403).json({ error: 'Acesso somente leitura.' });
+      return false;
+    }
+    return true;
+  }
   
   // ============================================
   // POST /api/executive-events - Criar Evento
   // ============================================
-  router.post('/', auth, async (req, res) => {
+  router.post('/', adminAuth, async (req, res) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -60,6 +85,14 @@ module.exports = (pool) => {
       if (establishmentCheck.rows.length === 0) {
         await client.query('ROLLBACK');
         return res.status(404).json({ error: 'Estabelecimento não encontrado.' });
+      }
+      if (!(await assertExecutiveWrite(req, res))) {
+        await client.query('ROLLBACK');
+        return;
+      }
+      if (!(await assertExecutiveBarAccess(req, res, establishment_id))) {
+        await client.query('ROLLBACK');
+        return;
       }
 
       // Gerar slug único
@@ -398,9 +431,18 @@ module.exports = (pool) => {
   // ============================================
   // GET /api/executive-events - Listar Eventos (Admin)
   // ============================================
-  router.get('/', auth, async (req, res) => {
+  router.get('/', adminAuth, async (req, res) => {
     try {
       const { establishment_id, is_active } = req.query;
+
+      const scoped = await resolveActorBarIds(pool, req.user);
+      const scopedBarIds = scoped.barIds;
+      if (Array.isArray(scopedBarIds) && !scopedBarIds.length) {
+        return res.json([]);
+      }
+      if (establishment_id && !(await actorCanAccessBarId(pool, req, establishment_id))) {
+        return res.status(403).json({ error: 'Acesso negado ao estabelecimento.' });
+      }
       
       let query = `
         SELECT 
@@ -427,6 +469,10 @@ module.exports = (pool) => {
         query += ` AND e.establishment_id = $${paramCount}`;
         params.push(establishment_id);
         paramCount++;
+      } else if (Array.isArray(scopedBarIds)) {
+        query += ` AND e.establishment_id = ANY($${paramCount}::int[])`;
+        params.push(scopedBarIds);
+        paramCount++;
       }
 
       if (is_active !== undefined) {
@@ -448,19 +494,20 @@ module.exports = (pool) => {
   // ============================================
   // GET /api/executive-events/:id/items - Buscar Itens do Evento com Visibilidade
   // ============================================
-  router.get('/:id/items', auth, async (req, res) => {
+  router.get('/:id/items', adminAuth, async (req, res) => {
     try {
       const { id } = req.params;
       
       // Verificar se evento existe
       const eventCheck = await pool.query(
-        `SELECT id FROM ${SCHEMA}.executive_events WHERE id = $1`,
+        `SELECT id, establishment_id FROM ${SCHEMA}.executive_events WHERE id = $1`,
         [id]
       );
       
       if (eventCheck.rows.length === 0) {
         return res.status(404).json({ error: 'Evento não encontrado.' });
       }
+      if (!(await assertExecutiveBarAccess(req, res, eventCheck.rows[0].establishment_id))) return;
 
       // Buscar todos os itens do evento com informações de visibilidade
       const itemsResult = await pool.query(
@@ -498,7 +545,7 @@ module.exports = (pool) => {
   // GET /api/executive-events/:id - Buscar Evento por ID (Admin)
   // IMPORTANTE: Esta rota deve vir DEPOIS de /public/:slug para evitar conflitos
   // ============================================
-  router.get('/:id', auth, async (req, res) => {
+  router.get('/:id', adminAuth, async (req, res) => {
     try {
       const { id } = req.params;
       
@@ -512,6 +559,7 @@ module.exports = (pool) => {
       if (!event) {
         return res.status(404).json({ error: 'Evento não encontrado.' });
       }
+      if (!(await assertExecutiveBarAccess(req, res, event.establishment_id))) return;
       
       res.json(event);
     } catch (error) {
@@ -523,7 +571,7 @@ module.exports = (pool) => {
   // ============================================
   // PUT /api/executive-events/:id - Atualizar Evento
   // ============================================
-  router.put('/:id', auth, async (req, res) => {
+  router.put('/:id', adminAuth, async (req, res) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -545,12 +593,20 @@ module.exports = (pool) => {
 
       // Verificar se evento existe
       const eventCheck = await client.query(
-        `SELECT id FROM ${SCHEMA}.executive_events WHERE id = $1`,
+        `SELECT id, establishment_id FROM ${SCHEMA}.executive_events WHERE id = $1`,
         [id]
       );
       if (eventCheck.rows.length === 0) {
         await client.query('ROLLBACK');
         return res.status(404).json({ error: 'Evento não encontrado.' });
+      }
+      if (!(await assertExecutiveWrite(req, res))) {
+        await client.query('ROLLBACK');
+        return;
+      }
+      if (!(await assertExecutiveBarAccess(req, res, eventCheck.rows[0].establishment_id))) {
+        await client.query('ROLLBACK');
+        return;
       }
 
       // Atualizar evento
@@ -773,19 +829,21 @@ module.exports = (pool) => {
   // ============================================
   // DELETE /api/executive-events/:id - Deletar Evento
   // ============================================
-  router.delete('/:id', auth, async (req, res) => {
+  router.delete('/:id', adminAuth, async (req, res) => {
     try {
       const { id } = req.params;
       
       // Verificar se evento existe
       const eventCheck = await pool.query(
-        `SELECT id FROM ${SCHEMA}.executive_events WHERE id = $1`,
+        `SELECT id, establishment_id FROM ${SCHEMA}.executive_events WHERE id = $1`,
         [id]
       );
       
       if (eventCheck.rows.length === 0) {
         return res.status(404).json({ error: 'Evento não encontrado.' });
       }
+      if (!(await assertExecutiveWrite(req, res))) return;
+      if (!(await assertExecutiveBarAccess(req, res, eventCheck.rows[0].establishment_id))) return;
 
       // Deletar evento (CASCADE vai deletar event_settings, event_items, event_seals)
       await pool.query(`DELETE FROM ${SCHEMA}.executive_events WHERE id = $1`, [id]);

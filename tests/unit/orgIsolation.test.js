@@ -8,6 +8,7 @@ const {
   sqlBarIdsInScope,
   resolveAccessibleBarIds,
   canAccessBarId,
+  canAccessPlaceId,
 } = require('../../tenancy/orgIsolation');
 
 test('superadmin acessa qualquer establishment', () => {
@@ -61,15 +62,12 @@ test('resolveAccessibleBarIds: superadmin => null', async () => {
   assert.equal(ids, null);
 });
 
-test('resolveAccessibleBarIds: org mapeia legacy_bar_id', async () => {
+test('resolveAccessibleBarIds: org mapeia legacy_bar_id só da casa atribuída', async () => {
   const pool = {
     async query(sql, params) {
-      if (/organization_id = ANY/i.test(sql)) {
-        assert.deepEqual(params[0], [2]);
-        return { rows: [{ legacy_bar_id: 15, legacy_place_id: 10 }] };
-      }
-      if (/legacy_place_id = ANY/i.test(sql)) {
-        return { rows: [{ legacy_bar_id: 15 }] };
+      if (/legacy_place_id = ANY/i.test(sql) || /legacy_bar_id = ANY/i.test(sql)) {
+        assert.deepEqual(params[0], [10]);
+        return { rows: [{ id: 100, legacy_bar_id: 15, legacy_place_id: 10, name: 'Sitio', config: {} }] };
       }
       return { rows: [] };
     },
@@ -80,17 +78,15 @@ test('resolveAccessibleBarIds: org mapeia legacy_bar_id', async () => {
     establishmentIds: [10],
   });
   assert.ok(ids.includes(15));
-  assert.ok(ids.includes(10));
+  assert.equal(ids.includes(10), false);
+  assert.equal(ids.includes(16), false);
 });
 
 test('canAccessBarId: place 10 libera bar 15 via establishments', async () => {
   const pool = {
     async query(sql) {
-      if (/organization_id = ANY/i.test(sql)) {
-        return { rows: [{ legacy_bar_id: 15, legacy_place_id: 10 }] };
-      }
-      if (/legacy_place_id = ANY/i.test(sql)) {
-        return { rows: [{ legacy_bar_id: 15 }] };
+      if (/legacy_place_id = ANY/i.test(sql) || /legacy_bar_id = ANY/i.test(sql)) {
+        return { rows: [{ id: 100, legacy_bar_id: 15, legacy_place_id: 10, name: 'Sitio', config: {} }] };
       }
       return { rows: [] };
     },
@@ -102,4 +98,37 @@ test('canAccessBarId: place 10 libera bar 15 via establishments', async () => {
   };
   assert.equal(await canAccessBarId(pool, actor, 15), true);
   assert.equal(await canAccessBarId(pool, actor, 99), false);
+});
+
+test('canAccessBarId: place 10 não autoriza bar 10 de outra casa', async () => {
+  const pool = {
+    async query(sql) {
+      if (/legacy_place_id = ANY/i.test(sql) || /legacy_bar_id = ANY/i.test(sql) || /FROM meu_backup_db.establishments/i.test(sql)) {
+        return { rows: [{ id: 100, organization_id: 2, legacy_bar_id: 15, legacy_place_id: 10, name: 'Sitio', config: {} }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const actor = {
+    isSuperAdmin: false,
+    organizationIds: [2],
+    establishmentIds: [10],
+  };
+  assert.equal(await canAccessBarId(pool, actor, 10), false);
+  assert.equal(await canAccessBarId(pool, actor, 15), true);
+});
+
+test('canAccessPlaceId: bar 15 não autoriza place 15 de outra casa', async () => {
+  const pool = {
+    async query() {
+      return { rows: [{ id: 100, organization_id: 1, legacy_bar_id: 15, legacy_place_id: 10, name: 'Sitio', config: {} }] };
+    },
+  };
+  const actor = {
+    isSuperAdmin: false,
+    organizationIds: [1],
+    establishmentIds: [15],
+  };
+  assert.equal(await canAccessPlaceId(pool, actor, 10), true);
+  assert.equal(await canAccessPlaceId(pool, actor, 15), false);
 });

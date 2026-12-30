@@ -8,6 +8,8 @@ const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
 const establishmentRules = require('../services/establishmentRules');
 const { emitBiLiveChanged } = require('../utils/biLiveRealtime');
+const requireStaffUser = require('../tenancy/requireStaffUser');
+const { denyIfCannotReadEstablishment } = require('../tenancy/queryScope');
 
 module.exports = (pool) => {
   // Segurança consistente com restaurant-areas. Anônimo (formulário público /reservar)
@@ -123,7 +125,7 @@ module.exports = (pool) => {
   });
 
   // Criar mesa
-  router.post('/', async (req, res) => {
+  router.post('/', requireStaffUser, async (req, res) => {
     try {
       await ensureTablesSchema();
       const { area_id, table_number, capacity, table_type, description, is_active, establishment_id } = req.body;
@@ -154,6 +156,9 @@ module.exports = (pool) => {
           error: 'Não é possível adicionar mesas a uma área padrão do sistema. Crie uma área própria do estabelecimento.',
         });
       }
+      if (!denyIfCannotReadEstablishment(req, res, area.establishment_id, 'Área não encontrada')) {
+        return;
+      }
       // Evita duplicidade de número de mesa na mesma área.
       const dup = await pool.query(
         'SELECT id FROM restaurant_tables WHERE area_id = $1 AND table_number = $2 AND is_active = TRUE',
@@ -179,7 +184,7 @@ module.exports = (pool) => {
   });
 
   // Atualizar mesa
-  router.put('/:id', async (req, res) => {
+  router.put('/:id', requireStaffUser, async (req, res) => {
     try {
       await ensureTablesSchema();
       const { id } = req.params;
@@ -199,6 +204,9 @@ module.exports = (pool) => {
           success: false,
           error: 'Esta é uma mesa padrão do sistema (compartilhada) e não pode ser editada.',
         });
+      }
+      if (!denyIfCannotReadEstablishment(req, res, current.establishment_id, 'Mesa não encontrada')) {
+        return;
       }
 
       const updates = [];
@@ -224,7 +232,7 @@ module.exports = (pool) => {
   });
 
   // Deletar mesa
-  router.delete('/:id', async (req, res) => {
+  router.delete('/:id', requireStaffUser, async (req, res) => {
     try {
       await ensureTablesSchema();
       const { id } = req.params;
@@ -241,6 +249,9 @@ module.exports = (pool) => {
           success: false,
           error: 'Esta é uma mesa padrão do sistema (compartilhada) e não pode ser excluída.',
         });
+      }
+      if (!denyIfCannotReadEstablishment(req, res, current.establishment_id, 'Mesa não encontrada')) {
+        return;
       }
       await pool.query('DELETE FROM restaurant_tables WHERE id = $1', [id]);
       res.json({ success: true });
