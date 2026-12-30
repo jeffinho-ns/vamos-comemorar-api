@@ -44,4 +44,6 @@ BEGIN
     CREATE INDEX IF NOT EXISTS idx_places_organization_id ON public.places (organization_id);
   END IF;
 END $$;
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS recovery_run_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_media_assets_recovery_run ON media_assets (recovery_run_id) WHERE recovery_run_id IS NOT NULL;
 COMMIT;
