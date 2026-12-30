@@ -133,7 +133,7 @@ async function actorCanWriteLegacyMedia(pool, req) {
     if (!ids.length) return false;
     const uep = await pool.query(
       `SELECT 1
-         FROM meu_backup_db.user_establishment_permissions
+         FROM user_establishment_permissions
         WHERE user_id = $1 AND is_active = TRUE AND establishment_id = ANY($2::int[])
           AND (can_create_cardapio IS TRUE OR can_edit_cardapio IS TRUE
             OR can_create_os IS TRUE OR can_edit_os IS TRUE)

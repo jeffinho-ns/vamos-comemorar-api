@@ -45,7 +45,7 @@ async function loadHousePermissionContext(pool, userId, houses) {
     ? await pool.query(
       `SELECT establishment_id, can_view_cardapio, can_create_cardapio, can_edit_cardapio,
               can_view_os, can_create_os, can_edit_os
-         FROM meu_backup_db.user_establishment_permissions
+         FROM user_establishment_permissions
         WHERE user_id = $1 AND is_active = TRUE AND establishment_id = ANY($2::int[])`,
       [userId, aliasIds]
     )
@@ -106,7 +106,7 @@ async function authorizeMediaHouse(pool, req, rawId, { write = false, moduleKey 
           AND (m.establishment_id = $3 OR m.establishment_id IS NULL)
           AND p.key = $4
       ) OR EXISTS (
-        SELECT 1 FROM meu_backup_db.user_establishment_permissions u
+        SELECT 1 FROM user_establishment_permissions u
         WHERE u.user_id = $1 AND u.is_active = TRUE AND u.establishment_id = ANY($5::int[])
           AND CASE WHEN $7 = 'eventos' THEN
             CASE WHEN $6::boolean THEN (u.can_create_os IS TRUE OR u.can_edit_os IS TRUE)
