@@ -137,7 +137,7 @@ module.exports = (pool) => {
             if (ids.length) {
                 const uep = await pool.query(
                     `SELECT 1
-                       FROM meu_backup_db.user_establishment_permissions
+                       FROM user_establishment_permissions
                       WHERE user_id = $1 AND is_active = TRUE AND establishment_id = ANY($2::int[])
                         AND (can_create_cardapio IS TRUE OR can_edit_cardapio IS TRUE)
                       LIMIT 1`,
