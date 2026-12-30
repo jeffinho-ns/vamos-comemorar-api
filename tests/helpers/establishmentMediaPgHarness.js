@@ -80,6 +80,7 @@ function tokenFor(user) {
 async function prepareMediaSchema(pool) {
   await pool.query(fs.readFileSync(path.join(__dirname, '../fixtures/establishmentMediaSchema.sql'), 'utf8'));
   await pool.query(`
+    ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS recovery_run_id TEXT;
     ALTER TABLE establishments ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
     ALTER TABLE establishments ADD COLUMN IF NOT EXISTS config JSONB DEFAULT '{}'::jsonb;
     ALTER TABLE cardapio_images ADD COLUMN IF NOT EXISTS organization_id INTEGER;
@@ -152,7 +153,7 @@ async function prepareMediaSchema(pool) {
 
 async function seedMediaTenants(pool) {
   await pool.query(`
-    TRUNCATE convidados, reservas, media_assets, memberships, user_establishment_permissions, establishment_modules,
+    TRUNCATE media_recovery_run_assets, media_recovery_runs, media_orphan_uploads, convidados, reservas, media_assets, memberships, user_establishment_permissions, establishment_modules,
              organization_modules, cardapio_images, menu_items, menu_categories, eventos, executive_events,
              photos, commodities, places, bars, establishments, users, organizations,
              role_permissions, permissions, roles, modules

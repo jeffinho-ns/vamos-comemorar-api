@@ -34,11 +34,18 @@ WITH houses AS (
   WHERE nullif(trim(r.image_reference), '') IS NOT NULL
     AND lower(trim(r.image_reference)) NOT IN ('null', 'undefined')
 )
-SELECT h.organization_id, h.establishment_id, h.name,
-       count(m.image_reference) AS reference_count
+SELECT h.organization_id,
+       o.name AS organization_name,
+       h.establishment_id,
+       h.establishment_id AS canonical_id,
+       h.name AS establishment_name,
+       h.legacy_place_id,
+       h.legacy_bar_id,
+       count(m.image_reference) AS identified
 FROM houses h
+LEFT JOIN meu_backup_db.organizations o ON o.id = h.organization_id
 LEFT JOIN mappings m ON m.establishment_id = h.establishment_id AND m.mapping_count = 1
-GROUP BY h.organization_id, h.establishment_id, h.name
+GROUP BY h.organization_id, o.name, h.establishment_id, h.name, h.legacy_place_id, h.legacy_bar_id
 ORDER BY h.organization_id, h.establishment_id;
 
 ROLLBACK;

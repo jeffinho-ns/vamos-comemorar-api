@@ -15,6 +15,9 @@ function requireAuditEnv(env = process.env) {
   if (!db || !expectedDb) {
     throw new Error('Configuração explícita de auditoria ausente (MEDIA_AUDIT_DATABASE_URL e MEDIA_AUDIT_DATABASE_NAME).');
   }
+  if (env.DATABASE_URL && db === env.DATABASE_URL) {
+    throw new Error('Auditoria recusa DATABASE_URL administrativo. Use MEDIA_AUDIT_DATABASE_URL de leitura.');
+  }
   return { db, expectedDb };
 }
 
@@ -32,6 +35,9 @@ async function collectAudit(client) {
     },
     establishments: detailed.establishments,
     referencesByHouse: detailed.referencesByHouse,
+    housesWithoutImages: (detailed.referencesByHouse || [])
+      .filter((row) => row.references === 0)
+      .map((row) => row.establishment_id),
   };
 }
 

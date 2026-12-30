@@ -22,5 +22,8 @@ TO media_auditor;
 
 -- Depois da migration da galeria:
 -- GRANT SELECT ON TABLE meu_backup_db.media_assets TO media_auditor;
+-- GRANT SELECT ON TABLE meu_backup_db.media_recovery_runs TO media_auditor;
+-- GRANT SELECT ON TABLE meu_backup_db.media_recovery_run_assets TO media_auditor;
+-- GRANT SELECT ON TABLE meu_backup_db.media_orphan_uploads TO media_auditor;
 
 ALTER ROLE media_auditor SET default_transaction_read_only = on;

@@ -67,6 +67,7 @@ Arquivo: `migrations/2026-12-29_establishment_media_assets.sql`
 - Unique `(establishment_id, storage_path)`.
 - Índices parciais para assets ativos.
 - `ALTER` aditivo em `cardapio_images.organization_id`, `cardapio_images.bar_id` e `places.organization_id`.
+- Coluna nula `media_assets.recovery_run_id` e tabelas `media_recovery_runs`, `media_recovery_run_assets` e `media_orphan_uploads`.
 - Não move nem apaga imagens.
 - `lock_timeout` 5s e `statement_timeout` 60s.
 
@@ -202,17 +203,42 @@ Aplicação somente em staging autorizado:
 
 ```bash
 export MEDIA_RECOVERY_CONFIRM=apply-staging-only
-export MEDIA_RECOVERY_LEDGER=/tmp/media-recovery-ledger.json
+export MEDIA_RECOVERY_RUN_ID='media-recovery-<uuid-unico>'
+# JSON local é opcional. O ledger oficial fica em media_recovery_runs.
 node scripts/saas/recover_establishment_media.js --apply
 ```
 
-Rollback lógico da execução (não apaga arquivo no bucket):
+Rollback lógico da execução (não apaga arquivo no bucket; lê o ledger no banco):
 
 ```bash
 export MEDIA_RECOVERY_ROLLBACK_CONFIRM=rollback-staging-only
-export MEDIA_RECOVERY_LEDGER=/tmp/media-recovery-ledger.json
+export MEDIA_RECOVERY_RUN_ID='media-recovery-<uuid-unico>'
 node scripts/saas/recover_establishment_media.js --rollback
 ```
+
+## Recovery em produção (procedimento separado)
+
+O script de staging **continua** recusando `MEDIA_RECOVERY_ENV` diferente de `staging`. Produção usa outro arquivo e **não** deve ser executado nesta etapa local.
+
+Fases: auditoria read-only, geração de plano, dry-run, aprovação explícita do plano, apply, validação, rollback.
+
+```bash
+# NÃO executar agora. Placeholders apenas.
+export MEDIA_RECOVERY_ENV=production
+export MEDIA_PRODUCTION_DATABASE_URL='postgresql://<usuario-autorizado>@<host>:5432/<banco>'
+export MEDIA_PRODUCTION_DATABASE_NAME='<banco>'
+export MEDIA_PRODUCTION_BUCKET='<bucket>'
+export MEDIA_INVENTORY_PROJECT_ID='<project-id>'
+export MEDIA_INVENTORY_CLIENT_EMAIL='<auditor-storage-object-viewer@...>'
+export MEDIA_INVENTORY_PRIVATE_KEY='<chave>'
+export MEDIA_INVENTORY_BUCKET='<bucket>'
+export MEDIA_INVENTORY_BUCKET_NAME='<bucket>'
+node scripts/saas/recover_establishment_media_production.js
+```
+
+Apply de produção exige, no mesmo comando: ambiente explícito, banco esperado, bucket esperado, `MEDIA_RECOVERY_RUN_ID` único, plano previamente aprovado (`MEDIA_RECOVERY_PLAN_FILE` + hash), `MEDIA_RECOVERY_CONFIRM=apply-production-approved`, revalidação de ownership/conflitos, transação com registro da execução e relatório final. Inventário mock é recusado. Não move, renomeia nem apaga arquivos. Não altera referências antigas de cardápio ou eventos.
+
+Órfãos de upload (Firebase ok, insert incerto): `node scripts/saas/reconcile_establishment_media_orphans.js` apenas lista. Não há delete automático.
 
 ## Testes locais
 

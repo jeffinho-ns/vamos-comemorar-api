@@ -1,6 +1,7 @@
 'use strict';
 
 const { classifyMediaReference, parseMediaArray, findVariantGroups } = require('./establishmentMediaNormalize');
+const { classifyOwnership, mapCandidates } = require('./establishmentMediaOwnership');
 
 async function tableExists(client, name) {
   const { rows } = await client.query('SELECT to_regclass($1) AS oid', [name]);
@@ -48,19 +49,6 @@ async function loadHouses(client) {
   )) || [];
 }
 
-function mapCandidates(houses, ref) {
-  if (ref.kind === 'establishment') {
-    return houses.filter((house) => String(house.id) === String(ref.legacy_id));
-  }
-  if (ref.kind === 'organization') {
-    return houses.filter((house) => String(house.organization_id) === String(ref.legacy_id));
-  }
-  return houses.filter((house) =>
-    (house.legacy_bar_id != null && String(house.legacy_bar_id) === String(ref.legacy_id)) ||
-    (ref.kind !== 'bar' && house.legacy_place_id != null && String(house.legacy_place_id) === String(ref.legacy_id))
-  );
-}
-
 async function collectReferences(client) {
   const refs = [];
   const add = (partial) => pushRef(refs, partial);
@@ -99,7 +87,7 @@ async function collectReferences(client) {
   for (const { data: row } of events || []) {
     for (const key of ['imagem_do_evento', 'imagem_do_combo']) {
       add({
-        source: key, source_id: row.id, legacy_id: row.id_place, kind: 'operational',
+        source: key, source_id: row.id, legacy_id: row.id_place, kind: 'place',
         value: row[key], organization_id: row.organization_id,
       });
     }
@@ -108,23 +96,35 @@ async function collectReferences(client) {
   const executive = await queryOptional(client, 'SELECT to_jsonb(e) AS data FROM executive_events e');
   for (const { data: row } of executive || []) {
     for (const key of ['logo_url', 'cover_image_url']) {
-      add({ source: 'executive_' + key, source_id: row.id, legacy_id: row.establishment_id, kind: 'bar', value: row[key] });
+      add({
+        source: 'executive_' + key,
+        source_id: row.id,
+        legacy_id: row.establishment_id,
+        kind: 'executive',
+        value: row[key],
+        organization_id: row.organization_id,
+      });
     }
   }
 
   const places = await queryOptional(client, 'SELECT to_jsonb(p) AS data FROM places p');
+  const placeOrg = new Map();
   for (const { data: row } of places || []) {
+    if (row && row.id != null) placeOrg.set(String(row.id), row.organization_id);
     add({
-      source: 'place_logo', source_id: row.id, legacy_id: row.id, kind: 'operational',
+      source: 'place_logo', source_id: row.id, legacy_id: row.id, kind: 'place',
       value: row.logo, organization_id: row.organization_id,
     });
   }
 
   const photos = await queryOptional(client, 'SELECT to_jsonb(ph) AS data FROM photos ph');
   for (const { data: row } of photos || []) {
+    const organizationId = row.organization_id != null
+      ? row.organization_id
+      : placeOrg.get(String(row.place_id));
     add({
-      source: 'place_photo', source_id: row.id, legacy_id: row.place_id, kind: 'operational',
-      value: row.photo || row.url, organization_id: row.organization_id,
+      source: 'place_photo', source_id: row.id, legacy_id: row.place_id, kind: 'place',
+      value: row.photo || row.url, organization_id: organizationId,
     });
   }
 
@@ -184,8 +184,12 @@ function emptyHouseReport(house) {
     organization_id: house.organization_id,
     organization_name: house.organization_name || null,
     establishment_id: house.id,
+    canonical_id: house.id,
     establishment_name: house.name,
+    legacy_place_id: house.legacy_place_id == null ? null : house.legacy_place_id,
+    legacy_bar_id: house.legacy_bar_id == null ? null : house.legacy_bar_id,
     references: 0,
+    identified: 0,
     existing: 0,
     recoverable: 0,
     already_catalogued: 0,
@@ -193,6 +197,7 @@ function emptyHouseReport(house) {
     missing_files: 0,
     external_references: 0,
     unconfirmed_owner: 0,
+    unowned: 0,
     organization_conflicts: 0,
     ambiguous: 0,
     variants: 0,
@@ -208,20 +213,19 @@ function buildIntegratedReport({ houses, refs, inventory, catalog, bucket, proxy
   const classifiedRefs = [];
 
   for (const ref of refs) {
-    const matches = mapCandidates(houses, ref);
+    const ownership = classifyOwnership({ houses, ref });
+    const matches = ownership.matches;
     const classified = classifyMediaReference(ref.value, bucket, proxyOrigin);
     if (classified.path) referenced.add(classified.path);
-    const house = matches.length === 1 ? matches[0] : null;
-    let status = ref.issue || null;
-    if (!status && matches.length > 1) status = 'ambiguous';
-    if (!status && !matches.length) status = 'unconfirmed_owner';
+    const house = ownership.house;
+    let status = ownership.reason || null;
+    if (status === 'unmapped') status = 'unconfirmed_owner';
+    if (status === 'event_source_review') status = 'unconfirmed_owner';
+    if (status === 'organization_conflict' || status === 'storage_owner_conflict') status = 'organization_conflicts';
     if (!status && classified.kind === 'external') status = 'external_references';
     if (!status && classified.kind !== 'storage') status = classified.kind === 'ambiguous' ? 'ambiguous' : 'external_references';
     if (!status && classified.path && classified.path.startsWith('media/establishments/') &&
         classified.path.split('/')[2] !== String(house.id)) status = 'organization_conflicts';
-    if (!status && ref.organization_id != null && house && String(ref.organization_id) !== String(house.organization_id)) {
-      status = 'organization_conflicts';
-    }
     if (!status && classified.path && inventory && !inventory.has(classified.path)) status = 'missing_files';
     if (!status && house && classified.path) {
       const key = String(house.id) + ':' + classified.path;
@@ -238,6 +242,9 @@ function buildIntegratedReport({ houses, refs, inventory, catalog, bucket, proxy
     const key = String(row.establishment_id) + ':' + row.storage_path;
     if (row.deleted_at) catalogDeleted.add(key);
     else catalogActive.add(key);
+    const house = houses.find((item) => String(item.id) === String(row.establishment_id));
+    if (!owners.has(row.storage_path)) owners.set(row.storage_path, new Set());
+    owners.get(row.storage_path).add(house ? String(house.organization_id) : 'unknown-owner');
   }
 
   for (const item of classifiedRefs) {
@@ -247,13 +254,19 @@ function buildIntegratedReport({ houses, refs, inventory, catalog, bucket, proxy
       if (!report) continue;
       report.references += 1;
       if (item.status === 'ambiguous') report.ambiguous += 1;
-      else if (item.status === 'unconfirmed_owner') report.unconfirmed_owner += 1;
-      else if (item.status === 'external_references') report.external_references += 1;
+      else if (item.status === 'unconfirmed_owner') {
+        report.unconfirmed_owner += 1;
+        report.unowned += 1;
+      } else if (item.status === 'external_references') report.external_references += 1;
       else if (item.status === 'organization_conflicts') report.organization_conflicts += 1;
       else if (item.status === 'missing_files') report.missing_files += 1;
       else if (item.classified.path) {
+        report.identified += 1;
         const key = String(house.id) + ':' + item.classified.path;
-        if (catalogDeleted.has(key)) report.logically_deleted += 1;
+        const ownerSet = owners.get(item.classified.path);
+        const ownerConflict = ownerSet && (ownerSet.size > 1 || ownerSet.has('unknown-owner'));
+        if (ownerConflict) report.organization_conflicts += 1;
+        else if (catalogDeleted.has(key)) report.logically_deleted += 1;
         else if (catalogActive.has(key)) report.already_catalogued += 1;
         else if (inventory && inventory.has(item.classified.path)) report.recoverable += 1;
         if ((seen.get(key) || 0) > 1) report.duplicates += 1;
@@ -302,17 +315,19 @@ async function collectAuditSummary(client) {
   report.houses = houses.length;
   report.establishments = houses.map((house) => ({
     id: house.id,
+    canonical_id: house.id,
     organization_id: house.organization_id,
     organization_name: house.organization_name,
     name: house.name,
+    establishment_name: house.name,
     legacy_bar_id: house.legacy_bar_id,
     legacy_place_id: house.legacy_place_id,
   }));
   const refs = await collectReferences(client);
   const counts = new Map(houses.map((house) => [String(house.id), 0]));
   for (const ref of refs) {
-    const matches = mapCandidates(houses, ref);
-    if (matches.length === 1) counts.set(String(matches[0].id), (counts.get(String(matches[0].id)) || 0) + 1);
+    const ownership = classifyOwnership({ houses, ref });
+    if (ownership.house) counts.set(String(ownership.house.id), (counts.get(String(ownership.house.id)) || 0) + 1);
   }
   report.referencesByHouse = houses.map((house) => ({
     establishment_id: house.id,

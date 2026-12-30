@@ -37,21 +37,28 @@ WITH bar_arrays AS (
     CASE WHEN jsonb_typeof(raw) = 'string' THEN 'serialized_array_requires_parse' ELSE 'invalid_array' END
   FROM bar_arrays WHERE parsed IS NULL AND raw IS NOT NULL
   UNION ALL
-  SELECT e.id, e.id_place, 'operational', v.source, v.ref, NULL
+  SELECT e.id, e.id_place, 'place', v.source, v.ref,
+         CASE WHEN e.organization_id IS NULL THEN 'candidate_requires_source_review' END
   FROM eventos e CROSS JOIN LATERAL (VALUES
     ('event_image', e.imagem_do_evento::text),
     ('event_combo', e.imagem_do_combo::text)
   ) v(source, ref)
   UNION ALL
-  SELECT e.id, e.establishment_id, 'bar', v.source, v.ref, NULL
+  SELECT e.id, e.establishment_id, 'executive', v.source, v.ref, NULL
   FROM executive_events e CROSS JOIN LATERAL (VALUES
     ('executive_logo', e.logo_url::text),
     ('executive_cover', e.cover_image_url::text)
   ) v(source, ref)
   UNION ALL
-  SELECT p.id, p.id, 'operational', 'place_logo', p.logo, NULL FROM places p
+  SELECT p.id, p.id, 'place', 'place_logo', p.logo,
+         CASE WHEN to_jsonb(p)->>'organization_id' IS NULL THEN 'candidate_requires_source_review' END
+  FROM places p
   UNION ALL
-  SELECT ph.id, ph.place_id, 'operational', 'place_photo', COALESCE(to_jsonb(ph)->>'url', to_jsonb(ph)->>'photo'), NULL FROM photos ph
+  SELECT ph.id, ph.place_id, 'place', 'place_photo', COALESCE(to_jsonb(ph)->>'url', to_jsonb(ph)->>'photo'),
+         CASE WHEN COALESCE(to_jsonb(ph)->>'organization_id', to_jsonb(p)->>'organization_id') IS NULL
+              THEN 'candidate_requires_source_review' END
+  FROM photos ph
+  LEFT JOIN places p ON p.id = ph.place_id
   UNION ALL
   SELECT (to_jsonb(ci)->>'id')::int,
          COALESCE((to_jsonb(ci)->>'bar_id')::int, (to_jsonb(ci)->>'organization_id')::int),
@@ -65,14 +72,19 @@ WITH bar_arrays AS (
     CASE WHEN r.issue IS NOT NULL THEN r.issue
          WHEN cardinality(m.candidate_ids) = 0 THEN 'unmapped'
          WHEN cardinality(m.candidate_ids) > 1 THEN 'ambiguous'
-         WHEN r.id_kind = 'operational' THEN 'candidate_requires_source_review'
+         WHEN r.id_kind IN ('place', 'operational') THEN COALESCE(r.issue, 'mapped')
          ELSE 'mapped' END AS status
   FROM refs r
   CROSS JOIN LATERAL (
     SELECT ARRAY(SELECT DISTINCT e.id FROM establishments e
       WHERE (r.id_kind = 'bar' AND e.legacy_bar_id = r.legacy_id)
-         OR (r.id_kind = 'operational' AND e.legacy_place_id = r.legacy_id)
+         OR (r.id_kind IN ('place', 'operational') AND e.legacy_place_id = r.legacy_id)
          OR (r.id_kind = 'organization' AND e.organization_id = r.legacy_id)
+         OR (r.id_kind = 'executive' AND (
+              e.legacy_bar_id = r.legacy_id
+              OR e.legacy_place_id = r.legacy_id
+              OR e.id = r.legacy_id
+         ))
       ORDER BY e.id) AS candidate_ids
   ) m
   WHERE r.issue IS NOT NULL OR (
@@ -80,15 +92,24 @@ WITH bar_arrays AS (
     AND lower(trim(r.image_reference)) NOT IN ('null','undefined')
   )
 )
-SELECT e.organization_id, e.id AS establishment_id, e.name,
+SELECT e.organization_id,
+       o.name AS organization_name,
+       e.id AS establishment_id,
+       e.id AS canonical_id,
+       e.name AS establishment_name,
+       e.legacy_place_id,
+       e.legacy_bar_id,
        c.source, c.source_id, c.legacy_id, c.id_kind, c.candidate_ids, c.status,
        c.image_reference
 FROM establishments e
+LEFT JOIN organizations o ON o.id = e.organization_id
 LEFT JOIN classified c ON e.id = ANY (c.candidate_ids)
 UNION ALL
-SELECT NULL, NULL, NULL, c.source, c.source_id, c.legacy_id, c.id_kind, c.candidate_ids, c.status, c.image_reference
+SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+       c.source, c.source_id, c.legacy_id, c.id_kind, c.candidate_ids, c.status, c.image_reference
 FROM classified c
-WHERE cardinality(c.candidate_ids) = 0 OR c.status IN ('unmapped', 'ambiguous', 'invalid_entry', 'invalid_array', 'serialized_array_requires_parse')
-ORDER BY 1, 2, 4, 9, 5;
+WHERE cardinality(c.candidate_ids) = 0
+   OR c.status IN ('unmapped', 'ambiguous', 'invalid_entry', 'invalid_array', 'serialized_array_requires_parse', 'candidate_requires_source_review')
+ORDER BY 1, 3, 8, 13, 9;
 
 ROLLBACK;

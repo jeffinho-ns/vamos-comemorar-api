@@ -78,7 +78,38 @@ CREATE TABLE IF NOT EXISTS media_assets (
   file_size BIGINT CHECK (file_size >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   deleted_at TIMESTAMPTZ,
+  recovery_run_id TEXT,
   UNIQUE (establishment_id, storage_path)
+);
+CREATE TABLE IF NOT EXISTS media_recovery_runs (
+  run_id TEXT PRIMARY KEY,
+  database_name TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  environment TEXT NOT NULL,
+  status TEXT NOT NULL,
+  plan_hash TEXT,
+  inserted_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  committed_at TIMESTAMPTZ,
+  rolled_back_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS media_recovery_run_assets (
+  run_id TEXT NOT NULL REFERENCES media_recovery_runs(run_id),
+  media_asset_id BIGINT NOT NULL REFERENCES media_assets(id),
+  establishment_id INTEGER NOT NULL REFERENCES establishments(id),
+  storage_path TEXT NOT NULL,
+  PRIMARY KEY (run_id, media_asset_id)
+);
+CREATE TABLE IF NOT EXISTS media_orphan_uploads (
+  id BIGSERIAL PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  establishment_id INTEGER NOT NULL REFERENCES establishments(id),
+  organization_id INTEGER,
+  storage_path TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL,
+  firebase_uploaded BOOLEAN NOT NULL DEFAULT TRUE,
+  catalog_insert_confirmed BOOLEAN,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS bars (
   id INTEGER PRIMARY KEY,
