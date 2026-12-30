@@ -71,6 +71,7 @@ function plan(houses, refs, inventory, existing, bucket, origin) {
     if (!reason && ref.kind !== 'bar' && ref.kind !== 'operational' && ref.kind !== 'establishment') {
       reason = 'event_source_review';
     }
+    if (!reason && ref.kind === 'operational' && ref.organization_id == null) reason = 'event_source_review';
     if (!reason && ref.organization_id != null && String(ref.organization_id) !== String(house.organization_id)) {
       reason = 'organization_conflict';
     }
