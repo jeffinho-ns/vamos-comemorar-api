@@ -182,27 +182,29 @@ async function applyReadyAssets(client, ready, runId) {
   const inserted = [];
   for (const asset of ready) {
     const result = await client.query(
-      `INSERT INTO media_assets (establishment_id, storage_path, original_filename)
-       VALUES ($1, $2, $3)
+      `INSERT INTO media_assets (establishment_id, storage_path, original_filename, recovery_run_id)
+       VALUES ($1, $2, $3, $4)
        ON CONFLICT (establishment_id, storage_path) DO NOTHING
        RETURNING id, establishment_id, storage_path`,
-      [asset.establishment_id, asset.storage_path, asset.original_filename]
+      [asset.establishment_id, asset.storage_path, asset.original_filename, runId]
     );
     if (result.rowCount) inserted.push({ ...result.rows[0], recovery_run_id: runId });
   }
   return inserted;
 }
 
-async function rollbackInserted(client, inserted) {
+async function rollbackInserted(client, inserted, runId) {
+  if (!runId) throw new Error('Recovery run ID required');
   const ids = inserted.map((row) => row.id).filter(Boolean);
   if (!ids.length) return 0;
   const result = await client.query(
     `UPDATE media_assets
         SET deleted_at = now()
       WHERE id = ANY($1::bigint[])
+        AND recovery_run_id = $2
         AND deleted_at IS NULL
         AND uploaded_by_user_id IS NULL`,
-    [ids]
+    [ids, runId]
   );
   return result.rowCount;
 }
