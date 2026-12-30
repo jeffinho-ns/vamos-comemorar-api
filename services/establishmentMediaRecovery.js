@@ -112,9 +112,15 @@ function plan(houses, refs, inventory, existing, bucket, origin) {
     if (!owners.has(object)) owners.set(object, new Set());
     for (const house of matches) owners.get(object).add(String(house.organization_id));
   }
+  // Existing catalog ownership is evidence too, including logically deleted assets.
+  for (const asset of existing) {
+    const house = houses.find(h => String(h.id) === String(asset.establishment_id));
+    if (!owners.has(asset.storage_path)) owners.set(asset.storage_path, new Set());
+    owners.get(asset.storage_path).add(house ? String(house.organization_id) : 'unknown-owner');
+  }
   for (let i = ready.length - 1; i >= 0; i -= 1) {
     const asset = ready[i];
-    if ((owners.get(asset.storage_path)?.size || 0) > 1) {
+    if ((owners.get(asset.storage_path)?.size || 0) > 1 || owners.get(asset.storage_path)?.has('unknown-owner')) {
       ready.splice(i, 1);
       const row = byId.get(String(asset.establishment_id));
       row.ready -= 1;
