@@ -480,6 +480,27 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
     assert.equal(getCrossEvent.status, 403);
     const convidadosCross = await request(server, { path: '/api/convidados/1', token: tokenAdminB });
     assert.equal(convidadosCross.status, 403);
+    const tokenAdminRoleB = tokenFor({ id: 8, email: 'admin-b@example.test', role: 'admin', organization_id: 2 });
+    const putGuestCross = await request(server, {
+      method: 'PUT',
+      path: '/api/convidados/1',
+      token: tokenAdminRoleB,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nome: 'Hack', documento: '000' }),
+    });
+    assert.equal(putGuestCross.status, 403);
+    const deleteGuestCross = await request(server, { method: 'DELETE', path: '/api/convidados/1', token: tokenAdminRoleB });
+    assert.equal(deleteGuestCross.status, 403);
+    const checkinCross = await request(server, {
+      method: 'PUT',
+      path: '/api/events/guests/1/checkin',
+      token: tokenAdminB,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(checkinCross.status, 403);
+    const guestStillThere = await pool.query('SELECT nome FROM convidados WHERE id = 1');
+    assert.equal(guestStillThere.rows[0].nome, 'Convidado A');
     const getSuperEvent = await request(server, { path: '/api/events/2', token: tokenSuper });
     assert.equal(getSuperEvent.status, 200);
     const getAnonEvent = await request(server, { path: '/api/events/1' });

@@ -149,7 +149,7 @@ async function prepareMediaSchema(pool) {
 
 async function seedMediaTenants(pool) {
   await pool.query(`
-    TRUNCATE media_assets, memberships, user_establishment_permissions, establishment_modules,
+    TRUNCATE convidados, reservas, media_assets, memberships, user_establishment_permissions, establishment_modules,
              organization_modules, cardapio_images, menu_items, menu_categories, eventos, executive_events,
              photos, commodities, places, bars, establishments, users, organizations,
              role_permissions, permissions, roles, modules
@@ -220,6 +220,12 @@ async function seedMediaTenants(pool) {
     INSERT INTO eventos (id_place, organization_id, imagem_do_evento) VALUES
       (10, 1, 'events/sitio.webp'),
       (30, 2, 'events/b.webp');
+    INSERT INTO reservas (id, evento_id, user_id) VALUES
+      (1, 1, 10),
+      (2, 2, 8);
+    INSERT INTO convidados (id, reserva_id, nome, documento) VALUES
+      (1, 1, 'Convidado A', '111'),
+      (2, 2, 'Convidado B', '222');
     INSERT INTO executive_events (establishment_id, logo_url) VALUES
       (15, 'cardapio/sitio.webp'),
       (20, 'cardapio/b.webp');

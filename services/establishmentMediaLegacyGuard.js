@@ -45,6 +45,37 @@ async function resolveActorBarIds(pool, user) {
   return { actor, barIds: [...ids], organizationIds: actor.organizationIds || [] };
 }
 
+async function actorCanAccessGuest(pool, req, guestId) {
+  if (!req.user) return false;
+  if (req.user.is_super_admin === true) return true;
+  const id = positiveId(guestId);
+  if (!id) return false;
+  try {
+    const { rows } = await pool.query(
+      `SELECT e.id_place, e.organization_id, r.user_id
+         FROM convidados c
+         JOIN reservas r ON r.id = c.reserva_id
+         JOIN meu_backup_db.eventos e ON e.id = r.evento_id
+        WHERE c.id = $1
+        LIMIT 1`,
+      [id],
+    );
+    if (!rows.length) return false;
+    if (Number(rows[0].user_id) === Number(req.user.id)) return true;
+    if (
+      rows[0].organization_id != null &&
+      Array.isArray(req.tenant?.organizationIds) &&
+      req.tenant.organizationIds.length &&
+      !req.tenant.organizationIds.map(Number).includes(Number(rows[0].organization_id))
+    ) {
+      return false;
+    }
+    return actorCanAccessOperationalId(pool, req, rows[0].id_place);
+  } catch (_) {
+    return false;
+  }
+}
+
 async function actorCanAccessOperationalId(pool, req, operationalId) {
   if (!req.user) return false;
   if (req.user.is_super_admin === true || req.tenant?.isAdmin === true) return true;
@@ -174,6 +205,7 @@ module.exports = {
   requireLegacyMediaWrite,
   resolveActorBarIds,
   actorCanAccessOperationalId,
+  actorCanAccessGuest,
   actorCanWriteLegacyMedia,
   actorCanCreateHouse,
   imageBelongsToActor,

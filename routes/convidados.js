@@ -1,7 +1,7 @@
 const express = require('express');
 const auth = require('../middleware/auth'); // Renomeei para 'auth' para clareza
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
-const { actorCanAccessOperationalId } = require('../services/establishmentMediaLegacyGuard');
+const { actorCanAccessOperationalId, actorCanAccessGuest } = require('../services/establishmentMediaLegacyGuard');
 
 module.exports = (pool) => {
     const router = express.Router();
@@ -205,13 +205,16 @@ module.exports = (pool) => {
     });
     // =========================================================================
 
-    router.put('/:id', auth, async (req, res) => {
+    router.put('/:id', auth, tenantMiddleware(), async (req, res) => {
         const { id } = req.params;
         const { nome, documento } = req.body;
         if (!nome) return res.status(400).json({ message: 'O campo "nome" é obrigatório.' });
         try {
             const hasPermission = await checkPermission(req.user.id, id);
-            if (!hasPermission && req.user.role !== 'admin') return res.status(403).json({ message: 'Acesso negado.' });
+            const adminInScope = req.user.role === 'admin' && (await actorCanAccessGuest(pool, req, id));
+            if (!hasPermission && !adminInScope && req.user.is_super_admin !== true) {
+                return res.status(403).json({ message: 'Acesso negado.' });
+            }
 
             const result = await pool.query('UPDATE convidados SET nome = $1, documento = $2 WHERE id = $3', [nome, documento || null, id]);
             if (result.rowCount === 0) return res.status(404).json({ message: 'Convidado não encontrado.' });
@@ -222,11 +225,14 @@ module.exports = (pool) => {
         }
     });
 
-    router.delete('/:id', auth, async (req, res) => {
+    router.delete('/:id', auth, tenantMiddleware(), async (req, res) => {
         const { id } = req.params;
         try {
             const hasPermission = await checkPermission(req.user.id, id);
-            if (!hasPermission && req.user.role !== 'admin') return res.status(403).json({ message: 'Acesso negado.' });
+            const adminInScope = req.user.role === 'admin' && (await actorCanAccessGuest(pool, req, id));
+            if (!hasPermission && !adminInScope && req.user.is_super_admin !== true) {
+                return res.status(403).json({ message: 'Acesso negado.' });
+            }
 
             const result = await pool.query('DELETE FROM convidados WHERE id = $1', [id]);
             if (result.rowCount === 0) return res.status(404).json({ message: 'Convidado não encontrado.' });

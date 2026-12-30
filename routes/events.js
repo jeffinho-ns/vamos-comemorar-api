@@ -7,7 +7,7 @@ const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const requirePermission = require('../tenancy/requirePermission');
 const { resolveOrganizationIdForEstablishment } = require('../tenancy/resolveOrganizationId');
-const { actorCanAccessOperationalId, actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
+const { actorCanAccessOperationalId, actorCanAccessGuest, actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
 const { loadListFilterForRequest, sqlEventIsolation } = require('../tenancy/establishmentListIsolation');
 
 // Helper function to calculate distance between two lat/lon points in km
@@ -626,6 +626,10 @@ module.exports = (pool, checkAndAwardBrindes) => {
 
             const reservaId = guest.reserva_id;
             const eventId = guest.evento_id; // Pode ser útil para logs ou futuras verificações
+            if (!(await actorCanAccessGuest(pool, req, guestId))) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+            }
 
             let geoCheckinStatus = 'PENDENTE';
             let message = 'Check-in realizado com sucesso!';

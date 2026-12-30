@@ -161,6 +161,22 @@ CREATE TABLE IF NOT EXISTS commodities (
   name TEXT,
   description TEXT
 );
+CREATE TABLE IF NOT EXISTS reservas (
+  id SERIAL PRIMARY KEY,
+  evento_id INTEGER,
+  user_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS convidados (
+  id SERIAL PRIMARY KEY,
+  reserva_id INTEGER,
+  nome TEXT,
+  documento TEXT,
+  status TEXT,
+  geo_checkin_status TEXT,
+  data_checkin TIMESTAMPTZ,
+  latitude_checkin NUMERIC,
+  longitude_checkin NUMERIC
+);
 CREATE TABLE IF NOT EXISTS executive_events (
   id SERIAL PRIMARY KEY,
   establishment_id INTEGER,
