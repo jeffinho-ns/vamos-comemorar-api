@@ -52,6 +52,7 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
     app.use('/api/cardapio', require('../../routes/cardapio')(pool));
     app.use('/api/images', require('../../routes/images')(pool));
     app.use('/api/events', require('../../routes/events')(pool));
+    app.use('/api/convidados', require('../../routes/convidados')(pool));
     app.use('/api/executive-events', require('../../routes/executiveEvents')(pool));
     app.use('/api/me', require('../../tenancy/meEntitlementsRouter')(pool));
     app.use('/api/places', require('../../routes/places')(pool, require('multer')({ dest: require('os').tmpdir() })));
@@ -425,6 +426,35 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
 
     const publicEvents = await request(server, { path: '/api/events' });
     assert.equal(publicEvents.status, 200);
+    const publicEventPlaces = JSON.parse(publicEvents.body).map((row) => Number(row.id_place)).sort();
+    assert.deepEqual(publicEventPlaces, [10, 30]);
+
+    const editorEvents = await request(server, { path: '/api/events', token: tokenEditor });
+    assert.equal(editorEvents.status, 200);
+    assert.deepEqual(JSON.parse(editorEvents.body).map((row) => Number(row.id_place)), [10]);
+
+    const adminAEvents = await request(server, { path: '/api/events', token: tokenAdminA });
+    assert.equal(adminAEvents.status, 200);
+    assert.equal(JSON.parse(adminAEvents.body).some((row) => Number(row.id_place) === 30), false);
+    assert.equal(JSON.parse(adminAEvents.body).some((row) => Number(row.id_place) === 10), true);
+
+    const adminBEvents = await request(server, { path: '/api/events', token: tokenAdminB });
+    assert.equal(adminBEvents.status, 200);
+    assert.deepEqual(JSON.parse(adminBEvents.body).map((row) => Number(row.id_place)), [30]);
+
+    const readerEvents = await request(server, { path: '/api/events', token: tokenReader });
+    assert.equal(readerEvents.status, 200);
+    assert.deepEqual(JSON.parse(readerEvents.body).map((row) => Number(row.id_place)), [10]);
+
+    const dualEvents = await request(server, { path: '/api/events', token: tokenDual });
+    assert.equal(dualEvents.status, 409);
+    const dualEventsOrg2 = await request(server, {
+      path: '/api/events',
+      token: tokenDual,
+      headers: { 'x-organization-id': '2' },
+    });
+    assert.equal(dualEventsOrg2.status, 200);
+    assert.deepEqual(JSON.parse(dualEventsOrg2.body).map((row) => Number(row.id_place)), [30]);
 
     const invalidUpload = await request(server, {
       method: 'POST',
@@ -448,6 +478,8 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
     assert.equal(getOwnEvent.status, 200);
     const getCrossEvent = await request(server, { path: '/api/events/1', token: tokenAdminB });
     assert.equal(getCrossEvent.status, 403);
+    const convidadosCross = await request(server, { path: '/api/convidados/1', token: tokenAdminB });
+    assert.equal(convidadosCross.status, 403);
     const getSuperEvent = await request(server, { path: '/api/events/2', token: tokenSuper });
     assert.equal(getSuperEvent.status, 200);
     const getAnonEvent = await request(server, { path: '/api/events/1' });

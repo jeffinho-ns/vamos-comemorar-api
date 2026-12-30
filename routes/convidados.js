@@ -1,5 +1,7 @@
 const express = require('express');
 const auth = require('../middleware/auth'); // Renomeei para 'auth' para clareza
+const tenantMiddleware = require('../tenancy/tenantMiddleware');
+const { actorCanAccessOperationalId } = require('../services/establishmentMediaLegacyGuard');
 
 module.exports = (pool) => {
     const router = express.Router();
@@ -141,13 +143,36 @@ module.exports = (pool) => {
     // A rota no front-end está chamando: `/api/convidados/${eventId}`
     // Portanto, a rota no backend deve ser `/:eventId`
     // E ela deve buscar os convidados vinculados às reservas daquele evento.
-    router.get('/:eventId', auth, async (req, res) => {
+    router.get('/:eventId', auth, tenantMiddleware(), async (req, res) => {
         const { eventId } = req.params;
         const userId = req.user.id; // ID do usuário autenticado via JWT
         const userRole = req.user.role; // Papel do usuário autenticado
 
         try {
-            // Admins podem ver todos os convidados de qualquer evento
+            const eventLookup = await pool.query(
+                'SELECT id, id_place, organization_id FROM meu_backup_db.eventos WHERE id = $1',
+                [eventId],
+            );
+            if (!eventLookup.rows.length) {
+                return res.status(404).json({ message: 'Evento não encontrado' });
+            }
+            const event = eventLookup.rows[0];
+            const isSuperAdmin = req.user.is_super_admin === true;
+            if (!isSuperAdmin) {
+                if (
+                    event.organization_id != null &&
+                    Array.isArray(req.tenant?.organizationIds) &&
+                    req.tenant.organizationIds.length &&
+                    !req.tenant.organizationIds.map(Number).includes(Number(event.organization_id))
+                ) {
+                    return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+                }
+                if (!(await actorCanAccessOperationalId(pool, req, event.id_place))) {
+                    return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
+                }
+            }
+
+            // Admins da casa/org podem ver todos os convidados do evento autorizado
             let result;
             if (userRole === 'admin') {
                 result = await pool.query(`

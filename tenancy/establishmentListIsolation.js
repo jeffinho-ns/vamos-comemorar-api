@@ -86,6 +86,46 @@ function sqlPlaceIsolation(filter, startIndex) {
   };
 }
 
+function sqlEventIsolation(filter, startIndex) {
+  if (!filter || filter.mode === 'public' || filter.mode === 'all') {
+    return { sql: '', params: [], nextIndex: startIndex };
+  }
+  if (filter.mode === 'none' || filter.mode === 'context_required') {
+    return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
+  }
+  if (filter.mode === 'organization') {
+    if (!filter.establishmentIds.length) {
+      return { sql: ' AND FALSE', params: [], nextIndex: startIndex };
+    }
+    return {
+      sql: ` AND EXISTS (
+              SELECT 1 FROM meu_backup_db.establishments e_iso
+               WHERE e_iso.legacy_place_id = ev.id_place
+                 AND e_iso.organization_id = ANY($${startIndex}::int[])
+            )
+            AND (
+              ev.id_place = ANY($${startIndex + 1}::int[])
+              OR EXISTS (
+                SELECT 1 FROM meu_backup_db.establishments e_house
+                 WHERE e_house.legacy_place_id = ev.id_place
+                   AND (
+                     e_house.id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_place_id = ANY($${startIndex + 1}::int[])
+                     OR e_house.legacy_bar_id = ANY($${startIndex + 1}::int[])
+                   )
+              )
+            )`,
+      params: [filter.organizationIds, filter.establishmentIds],
+      nextIndex: startIndex + 2,
+    };
+  }
+  return {
+    sql: ` AND ev.id_place = ANY($${startIndex}::int[])`,
+    params: [filter.establishmentIds],
+    nextIndex: startIndex + 1,
+  };
+}
+
 function sqlBarIsolation(filter, startIndex) {
   if (!filter || filter.mode === 'public' || filter.mode === 'all') {
     return { sql: '', params: [], nextIndex: startIndex };
@@ -309,6 +349,7 @@ module.exports = {
   resolveEstablishmentListFilter,
   sqlPlaceIsolation,
   sqlBarIsolation,
+  sqlEventIsolation,
   sqlEstablishmentTableIsolation,
   loadListFilterForRequest,
   ENABLED_MODULES_FOR_PLACE_SQL,

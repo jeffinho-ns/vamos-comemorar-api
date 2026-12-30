@@ -8,6 +8,7 @@ const requireModule = require('../tenancy/requireModule');
 const requirePermission = require('../tenancy/requirePermission');
 const { resolveOrganizationIdForEstablishment } = require('../tenancy/resolveOrganizationId');
 const { actorCanAccessOperationalId, actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
+const { loadListFilterForRequest, sqlEventIsolation } = require('../tenancy/establishmentListIsolation');
 
 // Helper function to calculate distance between two lat/lon points in km
 function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -268,36 +269,50 @@ module.exports = (pool, checkAndAwardBrindes) => {
     });
     
     // ---- ROTA GET (LISTA DE EVENTOS) ----
-    // Permite acesso público para leitura de eventos (sem autenticação)
+    // Anônimo continua público (programação/vitrine). Autenticado isola por org/casa
+    // mesmo com a feature flag da galeria desligada.
     router.get('/', async (req, res) => {
         try {
             const { tipo } = req.query;
             let query = `
                 SELECT
-                    id, casa_do_evento, nome_do_evento, 
-                    TO_CHAR(data_do_evento, 'YYYY-MM-DD') as data_do_evento, 
-                    hora_do_evento,
-                    local_do_evento, criado_em, categoria, mesas, valor_da_mesa, brinde,
-                    numero_de_convidados, descricao, valor_da_entrada,
-                    imagem_do_evento, imagem_do_combo, observacao,
-                    tipo_evento AS tipoEvento, dia_da_semana, id_place
-                FROM meu_backup_db.eventos
+                    ev.id, ev.casa_do_evento, ev.nome_do_evento, 
+                    TO_CHAR(ev.data_do_evento, 'YYYY-MM-DD') as data_do_evento, 
+                    ev.hora_do_evento,
+                    ev.local_do_evento, ev.criado_em, ev.categoria, ev.mesas, ev.valor_da_mesa, ev.brinde,
+                    ev.numero_de_convidados, ev.descricao, ev.valor_da_entrada,
+                    ev.imagem_do_evento, ev.imagem_do_combo, ev.observacao,
+                    ev.tipo_evento AS tipoEvento, ev.dia_da_semana, ev.id_place
+                FROM meu_backup_db.eventos ev
             `;
             let queryParams = [];
+            const listFilter = await loadListFilterForRequest(pool, req);
+            if (listFilter.mode === 'context_required') {
+                return res.status(409).json({
+                    success: false,
+                    error: 'context_required',
+                    organizationIds: listFilter.organizationIds,
+                });
+            }
+            const isolation = sqlEventIsolation(listFilter, tipo ? 2 : 1);
 
             if (tipo) {
-                query += ` WHERE tipo_evento = $1`;
+                query += ` WHERE ev.tipo_evento = $1`;
                 queryParams.push(tipo);
+                query += isolation.sql;
+            } else if (isolation.sql) {
+                query += ` WHERE 1=1 ${isolation.sql}`;
             }
+            queryParams.push(...isolation.params);
 
             // Ordenação melhorada: eventos únicos por data (NULLs por último), semanais por dia da semana (inteiro)
             query += ` ORDER BY 
-                CASE WHEN tipo_evento = 'unico' THEN 0 ELSE 1 END,
-                CASE WHEN tipo_evento = 'unico' AND data_do_evento IS NULL THEN 1 ELSE 0 END,
-                data_do_evento DESC NULLS LAST,
-                (CASE WHEN tipo_evento = 'semanal' THEN dia_da_semana END) ASC NULLS LAST,
-                hora_do_evento DESC NULLS LAST,
-                criado_em DESC NULLS LAST`;
+                CASE WHEN ev.tipo_evento = 'unico' THEN 0 ELSE 1 END,
+                CASE WHEN ev.tipo_evento = 'unico' AND ev.data_do_evento IS NULL THEN 1 ELSE 0 END,
+                ev.data_do_evento DESC NULLS LAST,
+                (CASE WHEN ev.tipo_evento = 'semanal' THEN ev.dia_da_semana END) ASC NULLS LAST,
+                ev.hora_do_evento DESC NULLS LAST,
+                ev.criado_em DESC NULLS LAST`;
 
             const result = await pool.query(query, queryParams);
             
