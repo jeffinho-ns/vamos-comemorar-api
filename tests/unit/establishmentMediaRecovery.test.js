@@ -39,7 +39,7 @@ test('missing object remains pending even for mapped events',()=>{
   assert.equal(r.ready.length,0); assert.equal(r.pending.length,2);
 });
 test('uniquely mapped event with existing storage object can be ready',()=>{
-  const r=plan(houses,[ref(10,'events/sitio.webp','operational')],new Set(['events/sitio.webp']),[],bucket,origin);
+  const r=plan(houses,[{...ref(10,'events/sitio.webp','operational'),organization_id:1}],new Set(['events/sitio.webp']),[],bucket,origin);
   assert.equal(r.ready.length,1); assert.equal(r.ready[0].establishment_id,101);
 });
 test('ambiguous event mapping stays pending',()=>{
@@ -48,7 +48,7 @@ test('ambiguous event mapping stays pending',()=>{
   assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'ambiguous');
 });
 test('places logo maps uniquely by place id',()=>{
-  const r=plan(houses,[{legacy_id:10,value:'places/logo.webp',kind:'operational',source:'place_logo',source_id:10}],new Set(['places/logo.webp']),[],bucket,origin);
+  const r=plan(houses,[{legacy_id:10,value:'places/logo.webp',kind:'operational',source:'place_logo',source_id:10,organization_id:1}],new Set(['places/logo.webp']),[],bucket,origin);
   assert.equal(r.ready.length,1); assert.equal(r.ready[0].establishment_id,101);
 });
 test('establishment logo maps by canonical id',()=>{
@@ -171,3 +171,5 @@ test('unknown existing catalog owner blocks recovery', () => {
   assert.equal(r.ready.length, 0);
   assert.equal(r.pending[0].reason, 'cross_organization_reference');
 });
+
+test('mixed operational reference without organization remains pending',()=>{ const r=plan(houses,[ref(10,object,'operational')],new Set([object]),[],bucket,origin); assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'event_source_review'); });
