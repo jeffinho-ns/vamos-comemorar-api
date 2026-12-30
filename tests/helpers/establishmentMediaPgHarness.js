@@ -114,6 +114,9 @@ async function prepareMediaSchema(pool) {
     ALTER TABLE eventos ADD COLUMN IF NOT EXISTS observacao TEXT;
     ALTER TABLE eventos ADD COLUMN IF NOT EXISTS tipo_evento TEXT;
     ALTER TABLE eventos ADD COLUMN IF NOT EXISTS dia_da_semana INTEGER;
+    ALTER TABLE convidados ADD COLUMN IF NOT EXISTS qr_code TEXT;
+    ALTER TABLE convidados ADD COLUMN IF NOT EXISTS entrada_tipo TEXT;
+    ALTER TABLE convidados ADD COLUMN IF NOT EXISTS entrada_valor NUMERIC;
     ALTER TABLE executive_events ADD COLUMN IF NOT EXISTS name TEXT;
     ALTER TABLE executive_events ADD COLUMN IF NOT EXISTS event_date DATE;
     ALTER TABLE executive_events ADD COLUMN IF NOT EXISTS slug TEXT;

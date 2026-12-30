@@ -53,6 +53,7 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
     app.use('/api/images', require('../../routes/images')(pool));
     app.use('/api/events', require('../../routes/events')(pool));
     app.use('/api/convidados', require('../../routes/convidados')(pool));
+    app.use('/api/checkin', require('../../routes/checkin')(pool));
     app.use('/api/executive-events', require('../../routes/executiveEvents')(pool));
     app.use('/api/me', require('../../tenancy/meEntitlementsRouter')(pool));
     app.use('/api/places', require('../../routes/places')(pool, require('multer')({ dest: require('os').tmpdir() })));
@@ -501,6 +502,21 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
     assert.equal(checkinCross.status, 403);
     const guestStillThere = await pool.query('SELECT nome FROM convidados WHERE id = 1');
     assert.equal(guestStillThere.rows[0].nome, 'Convidado A');
+    const checkinAnon = await request(server, {
+      method: 'POST',
+      path: '/api/checkin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ convidadoId: 1 }),
+    });
+    assert.equal(checkinAnon.status, 403);
+    const checkinOtherHouse = await request(server, {
+      method: 'POST',
+      path: '/api/checkin',
+      token: tokenAdminB,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ convidadoId: 1 }),
+    });
+    assert.equal(checkinOtherHouse.status, 403);
     const getSuperEvent = await request(server, { path: '/api/events/2', token: tokenSuper });
     assert.equal(getSuperEvent.status, 200);
     const getAnonEvent = await request(server, { path: '/api/events/1' });
