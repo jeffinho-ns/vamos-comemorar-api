@@ -1873,6 +1873,7 @@ const UEP_MERGEABLE_FIELDS = [
   'can_create_cardapio',
   'can_edit_cardapio',
   'can_delete_cardapio',
+  'can_access_gallery',
 ];
 
 function resolveUepFieldValue(field, perm) {
@@ -1885,6 +1886,7 @@ function resolveUepFieldValue(field, perm) {
     case 'can_create_cardapio':
     case 'can_edit_cardapio':
     case 'can_delete_cardapio':
+    case 'can_access_gallery':
       return perm[field] !== false;
     case 'can_manage_whatsapp':
       if (perm.can_manage_whatsapp != null) return !!perm.can_manage_whatsapp;
@@ -1909,7 +1911,8 @@ function buildResolvedUepValues(perm, existing, merge) {
         field === 'can_view_cardapio' ||
         field === 'can_create_cardapio' ||
         field === 'can_edit_cardapio' ||
-        field === 'can_delete_cardapio'
+        field === 'can_delete_cardapio' ||
+        field === 'can_access_gallery'
       ) {
         resolved[field] = existing[field] !== false;
       }
@@ -2021,10 +2024,11 @@ async function upsertOrganizationEstablishmentPermission(pool, organizationId, i
        can_create_edit_reservations,
        can_manage_whatsapp, can_configure_ia,
        can_view_cardapio, can_create_cardapio, can_edit_cardapio, can_delete_cardapio,
+       can_access_gallery,
        is_active, created_by
      ) VALUES (
        $1, $2, $3,
-       $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
+       $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23
      )
      ON CONFLICT (user_id, establishment_id)
      DO UPDATE SET
@@ -2046,8 +2050,9 @@ async function upsertOrganizationEstablishmentPermission(pool, organizationId, i
        can_create_cardapio = EXCLUDED.can_create_cardapio,
        can_edit_cardapio = EXCLUDED.can_edit_cardapio,
        can_delete_cardapio = EXCLUDED.can_delete_cardapio,
+       can_access_gallery = EXCLUDED.can_access_gallery,
        is_active = EXCLUDED.is_active,
-       updated_by = $22,
+       updated_by = $23,
        updated_at = CURRENT_TIMESTAMP
      RETURNING *`,
     [
@@ -2071,6 +2076,7 @@ async function upsertOrganizationEstablishmentPermission(pool, organizationId, i
       resolved.can_create_cardapio,
       resolved.can_edit_cardapio,
       resolved.can_delete_cardapio,
+      resolved.can_access_gallery,
       resolved.is_active,
       actorUserId,
     ],
@@ -2139,6 +2145,7 @@ const FULL_ESTABLISHMENT_PERMISSION_FLAGS = Object.freeze({
   can_create_cardapio: true,
   can_edit_cardapio: true,
   can_delete_cardapio: true,
+  can_access_gallery: true,
   is_active: true,
 });
 

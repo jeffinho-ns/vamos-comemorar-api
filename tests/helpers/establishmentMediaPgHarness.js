@@ -81,6 +81,7 @@ async function prepareMediaSchema(pool) {
   await pool.query(fs.readFileSync(path.join(__dirname, '../fixtures/establishmentMediaSchema.sql'), 'utf8'));
   await pool.query(`
     ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS recovery_run_id TEXT;
+    ALTER TABLE user_establishment_permissions ADD COLUMN IF NOT EXISTS can_access_gallery BOOLEAN DEFAULT TRUE;
     ALTER TABLE establishments ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
     ALTER TABLE establishments ADD COLUMN IF NOT EXISTS config JSONB DEFAULT '{}'::jsonb;
     ALTER TABLE cardapio_images ADD COLUMN IF NOT EXISTS organization_id INTEGER;

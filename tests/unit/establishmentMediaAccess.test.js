@@ -45,6 +45,7 @@ function productionLikePool() {
             can_view_cardapio: true,
             can_create_cardapio: true,
             can_edit_cardapio: true,
+            can_access_gallery: true,
             can_view_os: true,
             can_create_os: false,
             can_edit_os: true,
@@ -138,4 +139,88 @@ test('colaborador autoriza leitura da casa quando UEP existe fora de meu_backup_
 test('escrita legado reconhece UEP fora de meu_backup_db', async () => {
   const allowed = await actorCanWriteLegacyMedia(productionLikePool(), collaboratorReq());
   assert.equal(allowed, true);
+});
+
+test('SQL de autorização aplica o filtro de galeria depois de membership ou UEP', async () => {
+  const previousFlag = process.env.ESTABLISHMENT_MEDIA_ENABLED;
+  const previousAllow = process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+  const previousSaas = process.env.SAAS_MODE;
+  process.env.ESTABLISHMENT_MEDIA_ENABLED = 'true';
+  process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = '100';
+  process.env.SAAS_MODE = 'off';
+  const pool = productionLikePool();
+  const originalQuery = pool.query;
+  let allowedSql = '';
+  pool.query = async (sql, params) => {
+    const text = String(sql);
+    if (/AS allowed/i.test(text)) allowedSql = text;
+    return originalQuery(sql, params);
+  };
+  try {
+    await authorizeMediaHouse(pool, collaboratorReq(), 100, {
+      write: false,
+      moduleKey: 'cardapio',
+    });
+    assert.match(
+      allowedSql.replace(/\s+/g, ' '),
+      /\(\s*EXISTS[\s\S]*OR EXISTS[\s\S]*\)\s*AND\s*\(/i,
+    );
+    assert.match(allowedSql, /can_access_gallery IS FALSE/i);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ESTABLISHMENT_MEDIA_ENABLED;
+    else process.env.ESTABLISHMENT_MEDIA_ENABLED = previousFlag;
+    if (previousAllow === undefined) delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+    else process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = previousAllow;
+    if (previousSaas === undefined) delete process.env.SAAS_MODE;
+    else process.env.SAAS_MODE = previousSaas;
+  }
+});
+
+test('colaborador sem Acessar galeria não lista nem abre a casa', async () => {
+  const previousFlag = process.env.ESTABLISHMENT_MEDIA_ENABLED;
+  const previousAllow = process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+  const previousSaas = process.env.SAAS_MODE;
+  process.env.ESTABLISHMENT_MEDIA_ENABLED = 'true';
+  process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = '100';
+  process.env.SAAS_MODE = 'off';
+  const pool = productionLikePool();
+  const originalQuery = pool.query;
+  pool.query = async (sql, params) => {
+    const text = String(sql);
+    if (/FROM user_establishment_permissions/i.test(text) && !/AS allowed/i.test(text)) {
+      return {
+        rows: [{
+          establishment_id: 15,
+          can_view_cardapio: true,
+          can_create_cardapio: true,
+          can_edit_cardapio: true,
+          can_access_gallery: false,
+          can_view_os: true,
+          can_create_os: false,
+          can_edit_os: true,
+        }],
+      };
+    }
+    if (/AS allowed/i.test(text) && /FROM user_establishment_permissions/i.test(text)) {
+      return { rows: [{ allowed: /can_access_gallery/i.test(text) ? false : true }] };
+    }
+    return originalQuery(sql, params);
+  };
+  try {
+    const listed = await listAuthorizedMediaEstablishments(pool, collaboratorReq(), 'cardapio');
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.establishments, []);
+    const authorized = await authorizeMediaHouse(pool, collaboratorReq(), 100, {
+      write: false,
+      moduleKey: 'cardapio',
+    });
+    assert.equal(authorized.status, 403);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ESTABLISHMENT_MEDIA_ENABLED;
+    else process.env.ESTABLISHMENT_MEDIA_ENABLED = previousFlag;
+    if (previousAllow === undefined) delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+    else process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = previousAllow;
+    if (previousSaas === undefined) delete process.env.SAAS_MODE;
+    else process.env.SAAS_MODE = previousSaas;
+  }
 });

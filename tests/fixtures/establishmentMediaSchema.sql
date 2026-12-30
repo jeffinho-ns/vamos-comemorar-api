@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS user_establishment_permissions (
   can_view_cardapio BOOLEAN DEFAULT TRUE,
   can_create_cardapio BOOLEAN DEFAULT FALSE,
   can_edit_cardapio BOOLEAN DEFAULT FALSE,
+  can_access_gallery BOOLEAN DEFAULT TRUE,
   can_view_os BOOLEAN DEFAULT FALSE,
   can_create_os BOOLEAN DEFAULT FALSE,
   can_edit_os BOOLEAN DEFAULT FALSE

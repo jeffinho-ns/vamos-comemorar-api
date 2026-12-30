@@ -282,6 +282,7 @@ module.exports = (pool) => {
         can_create_cardapio,
         can_edit_cardapio,
         can_delete_cardapio,
+        can_access_gallery,
         can_access_justino360,
         can_manage_justino360,
         can_validate_justino360,
@@ -357,12 +358,13 @@ module.exports = (pool) => {
           can_create_edit_reservations,
           can_manage_whatsapp, can_configure_ia,
           can_view_cardapio, can_create_cardapio, can_edit_cardapio, can_delete_cardapio,
+          can_access_gallery,
           can_access_justino360, can_manage_justino360, can_validate_justino360,
           can_access_rh_ideia,
           menu_access, bi_menu_access,
           is_active, created_by
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25::jsonb, $26::jsonb, $27, $28
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb, $27::jsonb, $28, $29
         ) RETURNING *
       `;
       
@@ -387,6 +389,7 @@ module.exports = (pool) => {
         flags.can_create_cardapio,
         flags.can_edit_cardapio,
         can_delete_cardapio !== undefined ? can_delete_cardapio : true,
+        can_access_gallery !== undefined ? can_access_gallery : true,
         flags.can_access_justino360,
         !!can_manage_justino360,
         !!can_validate_justino360,
@@ -484,6 +487,7 @@ module.exports = (pool) => {
         can_create_cardapio,
         can_edit_cardapio,
         can_delete_cardapio,
+        can_access_gallery,
         can_access_justino360,
         can_manage_justino360,
         can_validate_justino360,
@@ -539,6 +543,9 @@ module.exports = (pool) => {
       if (can_delete_cardapio !== undefined && can_delete_cardapio !== current.can_delete_cardapio) {
         changes.can_delete_cardapio = { from: current.can_delete_cardapio, to: can_delete_cardapio };
       }
+      if (can_access_gallery !== undefined && can_access_gallery !== current.can_access_gallery) {
+        changes.can_access_gallery = { from: current.can_access_gallery, to: can_access_gallery };
+      }
       if (menuAccess !== undefined) {
         changes.menu_access = { from: current.menu_access, to: effectiveMenuAccess };
       }
@@ -565,16 +572,17 @@ module.exports = (pool) => {
           can_create_cardapio = COALESCE($15, can_create_cardapio),
           can_edit_cardapio = COALESCE($16, can_edit_cardapio),
           can_delete_cardapio = COALESCE($17, can_delete_cardapio),
-          can_access_justino360 = COALESCE($18, can_access_justino360),
-          can_manage_justino360 = COALESCE($19, can_manage_justino360),
-          can_validate_justino360 = COALESCE($20, can_validate_justino360),
-          can_access_rh_ideia = COALESCE($21, can_access_rh_ideia),
-          menu_access = COALESCE($22::jsonb, menu_access),
-          bi_menu_access = COALESCE($23::jsonb, bi_menu_access),
-          is_active = COALESCE($24, is_active),
-          updated_by = $25,
+          can_access_gallery = COALESCE($18, can_access_gallery),
+          can_access_justino360 = COALESCE($19, can_access_justino360),
+          can_manage_justino360 = COALESCE($20, can_manage_justino360),
+          can_validate_justino360 = COALESCE($21, can_validate_justino360),
+          can_access_rh_ideia = COALESCE($22, can_access_rh_ideia),
+          menu_access = COALESCE($23::jsonb, menu_access),
+          bi_menu_access = COALESCE($24::jsonb, bi_menu_access),
+          is_active = COALESCE($25, is_active),
+          updated_by = $26,
           updated_at = CURRENT_TIMESTAMP
-        WHERE id = $26
+        WHERE id = $27
         RETURNING *
       `;
       
@@ -596,6 +604,7 @@ module.exports = (pool) => {
         flags.can_create_cardapio,
         flags.can_edit_cardapio,
         can_delete_cardapio,
+        can_access_gallery,
         flags.can_access_justino360,
         can_manage_justino360,
         can_validate_justino360,

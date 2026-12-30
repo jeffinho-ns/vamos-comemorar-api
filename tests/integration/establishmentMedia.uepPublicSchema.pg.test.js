@@ -31,13 +31,14 @@ async function moveUepToPublicOnly(pool) {
       can_view_cardapio BOOLEAN DEFAULT TRUE,
       can_create_cardapio BOOLEAN DEFAULT FALSE,
       can_edit_cardapio BOOLEAN DEFAULT FALSE,
+      can_access_gallery BOOLEAN DEFAULT TRUE,
       can_view_os BOOLEAN DEFAULT FALSE,
       can_create_os BOOLEAN DEFAULT FALSE,
       can_edit_os BOOLEAN DEFAULT FALSE
     );
     INSERT INTO public.user_establishment_permissions
-      (user_id, establishment_id, is_active, can_view_cardapio, can_create_cardapio, can_edit_cardapio, can_view_os, can_create_os, can_edit_os)
-    SELECT user_id, establishment_id, is_active, can_view_cardapio, can_create_cardapio, can_edit_cardapio, can_view_os, can_create_os, can_edit_os
+      (user_id, establishment_id, is_active, can_view_cardapio, can_create_cardapio, can_edit_cardapio, can_access_gallery, can_view_os, can_create_os, can_edit_os)
+    SELECT user_id, establishment_id, is_active, can_view_cardapio, can_create_cardapio, can_edit_cardapio, COALESCE(can_access_gallery, TRUE), can_view_os, can_create_os, can_edit_os
       FROM meu_backup_db.user_establishment_permissions;
     DROP TABLE meu_backup_db.user_establishment_permissions;
     `);
@@ -144,6 +145,7 @@ test('galeria do colaborador funciona com UEP apenas em public', async (t) => {
           can_view_cardapio BOOLEAN DEFAULT TRUE,
           can_create_cardapio BOOLEAN DEFAULT FALSE,
           can_edit_cardapio BOOLEAN DEFAULT FALSE,
+          can_access_gallery BOOLEAN DEFAULT TRUE,
           can_view_os BOOLEAN DEFAULT FALSE,
           can_create_os BOOLEAN DEFAULT FALSE,
           can_edit_os BOOLEAN DEFAULT FALSE
