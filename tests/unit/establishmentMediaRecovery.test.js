@@ -156,3 +156,18 @@ test('audit collect works without media_assets and counts places', async () => {
   assert.ok(report.sources.establishments);
   assert.equal(report.referencesByHouse[0].references, 0);
 });
+
+test('existing catalog in another organization blocks recovery even without legacy reference', () => {
+  for (const deleted_at of [null, '2026-01-01']) {
+    const r = plan(houses, [ref(15)], new Set([object]),
+      [{ establishment_id: 202, storage_path: object, deleted_at }], bucket, origin);
+    assert.equal(r.ready.length, 0);
+    assert.equal(r.pending[0].reason, 'cross_organization_reference');
+  }
+});
+test('unknown existing catalog owner blocks recovery', () => {
+  const r = plan(houses, [ref(15)], new Set([object]),
+    [{ establishment_id: 999, storage_path: object }], bucket, origin);
+  assert.equal(r.ready.length, 0);
+  assert.equal(r.pending[0].reason, 'cross_organization_reference');
+});
