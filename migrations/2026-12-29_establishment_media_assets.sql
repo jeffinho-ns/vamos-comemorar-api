@@ -19,4 +19,14 @@ CREATE TABLE IF NOT EXISTS media_assets (
 CREATE INDEX IF NOT EXISTS idx_media_assets_establishment_active
   ON media_assets (establishment_id, created_at DESC, id DESC)
   WHERE deleted_at IS NULL;
+-- Lookup de recovery/conflito por path, sem exigir RLS nesta tabela.
+CREATE INDEX IF NOT EXISTS idx_media_assets_storage_path_active
+  ON media_assets (storage_path)
+  WHERE deleted_at IS NULL;
+-- Expand: o upload legado passa a gravar o tenant da imagem.
+ALTER TABLE IF EXISTS cardapio_images ADD COLUMN IF NOT EXISTS organization_id INTEGER;
+ALTER TABLE IF EXISTS cardapio_images ADD COLUMN IF NOT EXISTS bar_id INTEGER;
+-- Places institucionais entram no catálogo; a coluna pode faltar em bases antigas.
+ALTER TABLE IF EXISTS places ADD COLUMN IF NOT EXISTS organization_id INTEGER;
+CREATE INDEX IF NOT EXISTS idx_places_organization_id ON places (organization_id);
 COMMIT;

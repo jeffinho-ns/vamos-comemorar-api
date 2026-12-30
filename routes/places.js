@@ -8,6 +8,7 @@ const multer = require("multer");
 const path = require("path");
 const authenticateToken = require('../middleware/auth');
 const optionalAuth = require('../middleware/optionalAuth');
+const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const {
   loadListFilterForRequest,
   sqlPlaceIsolation,
@@ -17,6 +18,8 @@ const {
   resolveActorScope,
   canAccessOperationalEstablishment,
 } = require('../tenancy/orgIsolation');
+const { actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
+const { resolvePlaceMedia } = require('../services/placesMediaPayload');
 const router = express.Router();
 
 const rootPath = path.resolve(__dirname, '..');
@@ -40,8 +43,11 @@ const IMAGE_DIRECTORY = path.join(__dirname, 'uploads');
 module.exports = (pool, upload) => {
     // Endpoint para criar um novo 'place' com logo e fotos
  // Endpoint para criar um novo 'place' com logo e fotos
-router.post('/',upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', maxCount: 10 }]), // Configura 'logo' e 'photos'
+router.post('/', authenticateToken, tenantMiddleware(), upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', maxCount: 10 }]), // Configura 'logo' e 'photos'
     async (req, res) => {
+        if (!(await actorCanWriteLegacyMedia(pool, req))) {
+            return res.status(403).json({ error: 'Acesso somente leitura.' });
+        }
         console.log('Requisição recebida:', req.body);
 
         // Extrair dados do corpo da requisição
@@ -55,18 +61,20 @@ router.post('/',upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', 
             return res.status(400).json({ error: "Campos obrigatórios: slug e name" });
         }
 
-        // Parse do JSON de commodities, caso exista
-        const commodities = commoditiesData ? JSON.parse(commoditiesData) : [];
+        let commodities;
+        let logo;
+        let photos;
+        try {
+            ({ commodities, logo, photos } = resolvePlaceMedia(req));
+        } catch (error) {
+            return res.status(error.status || 400).json({ error: error.message || 'Payload de mídia inválido.' });
+        }
 
-        // Obter apenas o nome do arquivo da logo
-        const logo = req.files.logo ? req.files.logo[0].filename : null;
-
-        // Preparar as fotos para inserir no banco de dados
-        const photos = req.files.photos ? req.files.photos.map(file => ({
-            photo: file.filename,
-            type: 'photos',
-            url: `${req.protocol}://${req.get('host')}/uploads/${file.filename}`
-        })) : [];
+        const organizationId = Number(req.tenant?.primaryOrganizationId);
+        const scopedOrganizationId = Number.isFinite(organizationId) && organizationId > 0 ? organizationId : null;
+        if (!req.user.is_super_admin && !scopedOrganizationId) {
+            return res.status(403).json({ error: 'Organização ativa obrigatória para criar estabelecimento.' });
+        }
 
         // Iniciar transação com o banco de dados
         let client;
@@ -76,15 +84,30 @@ router.post('/',upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', 
 
             // Inserir dados do lugar ('place')
             const placeQuery = `
-                INSERT INTO places (slug, name, email, description, logo, street, number, latitude, longitude, status, visible)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id
+                INSERT INTO places (slug, name, email, description, logo, street, number, latitude, longitude, status, visible, organization_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id
             `;
             const placeData = [
                 slug, name, email, description, logo, street, number, latitude, longitude, 
-                status || 'active', visible !== undefined ? visible : 1
+                status || 'active', visible !== undefined ? visible : 1, scopedOrganizationId
             ];
 
-            const placeResult = await client.query(placeQuery, placeData);
+            await client.query('SAVEPOINT place_insert');
+            let placeResult;
+            try {
+                placeResult = await client.query(placeQuery, placeData);
+            } catch (insertErr) {
+                if (!insertErr || insertErr.code !== '42703') throw insertErr;
+                await client.query('ROLLBACK TO SAVEPOINT place_insert');
+                placeResult = await client.query(
+                    `INSERT INTO places (slug, name, email, description, logo, street, number, latitude, longitude, status, visible)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+                    [
+                        slug, name, email, description, logo, street, number, latitude, longitude,
+                        status || 'active', visible !== undefined ? visible : 1,
+                    ]
+                );
+            }
             const placeId = placeResult.rows[0].id;
 
             // Inserir commodities relacionadas
@@ -122,10 +145,13 @@ router.post('/',upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', 
 
 
     // Atualização JSON do cadastro (endereço da empresa → places, establishments e bars).
-router.patch('/:id', authenticateToken, async (req, res) => {
+router.patch('/:id', authenticateToken, tenantMiddleware(), async (req, res) => {
     const placeId = Number(req.params.id);
     if (!Number.isFinite(placeId) || placeId <= 0) {
         return res.status(400).json({ error: 'Estabelecimento inválido.' });
+    }
+    if (!(await actorCanWriteLegacyMedia(pool, req))) {
+        return res.status(403).json({ error: 'Acesso somente leitura.' });
     }
 
     const actor = await resolveActorScope(pool, req.user);
@@ -189,9 +215,13 @@ router.patch('/:id', authenticateToken, async (req, res) => {
 
     //Rota para atualizar os dados do Places
   // Rota para atualizar os dados do Places
-router.put('/:id', authenticateToken, upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', maxCount: 10 }]), 
+router.put('/:id', authenticateToken, tenantMiddleware(), upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'photos', maxCount: 10 }]), 
 async (req, res) => {
     const placeId = req.params.id; // Obter o ID do lugar a ser atualizado
+
+    if (!(await actorCanWriteLegacyMedia(pool, req))) {
+      return res.status(403).json({ error: 'Acesso somente leitura.' });
+    }
 
     const actor = await resolveActorScope(pool, req.user);
     if (!canAccessOperationalEstablishment(actor, placeId)) {
@@ -211,18 +241,14 @@ async (req, res) => {
         return res.status(400).json({ error: "Campos obrigatórios: slug e name" });
     }
 
-    // Parse do JSON de commodities, caso exista
-    const commodities = commoditiesData ? JSON.parse(commoditiesData) : [];
-
-    // Obter apenas o nome do arquivo da logo, se existir
-    const logo = req.files.logo ? req.files.logo[0].filename : null;
-
-    // Preparar as fotos para inserir no banco de dados
-    const photos = req.files.photos ? req.files.photos.map(file => ({
-        photo: file.filename,
-        type: 'photos',
-        url: `${req.protocol}://${req.get('host')}/uploads/${file.filename}`
-    })) : [];
+    let commodities;
+    let logo;
+    let photos;
+    try {
+        ({ commodities, logo, photos } = resolvePlaceMedia(req));
+    } catch (error) {
+        return res.status(error.status || 400).json({ error: error.message || 'Payload de mídia inválido.' });
+    }
 
     // Iniciar transação com o banco de dados
     let client;
@@ -330,6 +356,13 @@ router.get('/', optionalAuth, async (req, res) => {
       } = require('../services/establishmentLegacyAdapter');
 
       const listFilter = await loadListFilterForRequest(pool, req);
+      if (listFilter.mode === 'context_required') {
+        return res.status(409).json({
+          success: false,
+          error: 'context_required',
+          organizationIds: listFilter.organizationIds,
+        });
+      }
       const isolation = sqlPlaceIsolation(listFilter, 1);
 
       // Estabelecimentos arquivados no Super Admin não aparecem em nenhuma listagem.
@@ -416,7 +449,20 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
       // Admin autenticado: só casas da própria org (público anônimo continua ok para vitrine).
       if (req.user && req.user.id) {
-        const actor = await resolveActorScope(pool, req.user);
+        const requested = Number(req.headers && req.headers['x-organization-id']);
+        const scopedUser =
+          Number.isFinite(requested) && requested > 0
+            ? { ...req.user, active_organization_id: requested }
+            : req.user;
+        const listFilter = await loadListFilterForRequest(pool, { ...req, user: scopedUser });
+        if (listFilter.mode === 'context_required') {
+          return res.status(409).json({
+            success: false,
+            error: 'context_required',
+            organizationIds: listFilter.organizationIds,
+          });
+        }
+        const actor = await resolveActorScope(pool, scopedUser);
         if (!canAccessOperationalEstablishment(actor, id)) {
           return res.status(404).json({ error: 'Lugar não encontrado' });
         }
@@ -473,8 +519,11 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
 
 // Endpoint para excluir um 'place' e seus dados relacionados (logo, commodities, fotos)
-router.delete('/:id', authenticateToken, async (req, res) => {
+router.delete('/:id', authenticateToken, tenantMiddleware(), async (req, res) => {
     const { id } = req.params;
+    if (!(await actorCanWriteLegacyMedia(pool, req))) {
+      return res.status(403).json({ error: 'Acesso somente leitura.' });
+    }
 
     const actor = await resolveActorScope(pool, req.user);
     if (!canAccessOperationalEstablishment(actor, id)) {

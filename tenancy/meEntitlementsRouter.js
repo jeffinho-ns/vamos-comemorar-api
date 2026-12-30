@@ -19,7 +19,11 @@ module.exports = (pool) => {
 
   router.get('/entitlements', authenticateToken, async (req, res) => {
     try {
-      const entitlements = await resolveEntitlements(pool, req.user);
+      const requested = Number(req.headers && req.headers['x-organization-id']);
+      const user = Number.isSafeInteger(requested) && requested > 0
+        ? { ...req.user, active_organization_id: requested }
+        : req.user;
+      const entitlements = await resolveEntitlements(pool, user);
       return res.json({ success: true, data: entitlements });
     } catch (err) {
       console.error('[meEntitlements] erro:', err.message);

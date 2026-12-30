@@ -12,7 +12,7 @@ function normalize(value, bucket, proxyOrigin) {
       else if (u.origin === proxyOrigin && u.pathname.startsWith('/public/images/')) s = decodeURIComponent(u.pathname.slice('/public/images/'.length));
       else return null; // External FTP/Cloudinary/other bucket: manual review, never guess by basename.
     } else if (s.startsWith('gs://' + bucket + '/')) s = s.slice(bucket.length + 6);
-    if (!/^(cardapio\/|events\/|cardapio-agilizaiapp\/|media\/establishments\/)/.test(s) ||
+    if (!/^(cardapio\/|events\/|cardapio-agilizaiapp\/|media\/establishments\/|places\/|executive-events\/)/.test(s) ||
         /[?#\\\x00-\x1f]/.test(s) || s.split('/').some(p => !p || p === '.' || p === '..') || !IMAGE.test(s)) return null;
     return s;
   } catch (_) { return null; }
@@ -24,8 +24,32 @@ function array(value) {
 }
 function candidates(houses, id, kind) {
   if (id == null) return [];
+  if (kind === 'organization') {
+    return houses.filter(h => h.organization_id != null && String(h.organization_id) === String(id));
+  }
+  if (kind === 'establishment') {
+    return houses.filter(h => String(h.id) === String(id));
+  }
   return houses.filter(h => (h.legacy_bar_id != null && String(h.legacy_bar_id) === String(id)) ||
     (kind !== 'bar' && h.legacy_place_id != null && String(h.legacy_place_id) === String(id)));
+}
+
+async function queryOptional(client, sql, params) {
+  await client.query('SAVEPOINT media_optional');
+  try {
+    const result = await client.query(sql, params);
+    await client.query('RELEASE SAVEPOINT media_optional');
+    return result.rows;
+  } catch (err) {
+    await client.query('ROLLBACK TO SAVEPOINT media_optional');
+    if (err && (err.code === '42P01' || err.code === '42703')) return null;
+    throw err;
+  }
+}
+
+async function loadExistingAssets(client) {
+  const rows = await queryOptional(client, 'SELECT establishment_id,storage_path FROM media_assets');
+  return rows || [];
 }
 function plan(houses, refs, inventory, existing, bucket, origin) {
   const summary = houses.map(h => ({ organization_id: h.organization_id, establishment_id: h.id, name: h.name, ready: 0, existing: 0, pending: 0 }));
@@ -38,7 +62,7 @@ function plan(houses, refs, inventory, existing, bucket, origin) {
     if (object) referenced.add(object);
     const h = matches.length === 1 ? matches[0] : null;
     let reason = r.issue || (!h ? (matches.length ? 'ambiguous' : 'unmapped') : null);
-    if (!reason && r.kind !== 'bar') reason = 'event_source_review';
+    if (!reason && r.kind !== 'bar' && r.kind !== 'operational' && r.kind !== 'establishment') reason = 'event_source_review';
     if (!reason && r.organization_id != null && String(r.organization_id) !== String(h.organization_id)) reason = 'organization_conflict';
     if (!reason && !object) reason = 'external_or_unresolved_reference';
     if (!reason && object.startsWith('media/establishments/') && object.split('/')[2] !== String(h.id)) reason = 'storage_owner_conflict';
@@ -110,12 +134,41 @@ async function main() {
       }
     }
     for (const row of await q('SELECT id,id_place,organization_id,imagem_do_evento,imagem_do_combo FROM eventos')) for (const key of ['imagem_do_evento','imagem_do_combo']) add(row,'operational',row.id_place,key,row[key]);
-    for (const { data: row } of await q('SELECT to_jsonb(e) AS data FROM executive_events e')) for (const key of ['logo_url','cover_image_url']) add(row,'operational',row.establishment_id,key,row[key]);
-    const existing = await q('SELECT establishment_id,storage_path FROM media_assets');
+    for (const { data: row } of await q('SELECT to_jsonb(e) AS data FROM executive_events e')) for (const key of ['logo_url','cover_image_url']) add(row,'bar',row.establishment_id,key,row[key]);
+    const placeRows = await queryOptional(client, 'SELECT to_jsonb(p) AS data FROM places p');
+    if (placeRows) {
+      for (const { data: row } of placeRows) {
+        add(row, 'operational', row.id, 'place_logo', row.logo);
+      }
+    }
+    const placePhotos = await queryOptional(client, 'SELECT to_jsonb(ph) AS data FROM photos ph');
+    if (placePhotos) {
+      for (const { data: row } of placePhotos) {
+        add({ id: row.id, organization_id: row.organization_id }, 'operational', row.place_id, 'place_photo', row.photo || row.url);
+      }
+    }
+    const establishmentRows = await queryOptional(client, 'SELECT to_jsonb(e) AS data FROM establishments e');
+    if (establishmentRows) {
+      for (const { data: row } of establishmentRows) {
+        for (const key of ['logo', 'logourl', 'coverimageurl', 'cover_image_url']) {
+          if (row[key]) add({ id: row.id, organization_id: row.organization_id }, 'establishment', row.id, key, row[key]);
+        }
+      }
+    }
+    const cardapioImages = await queryOptional(client, 'SELECT to_jsonb(ci) AS data FROM cardapio_images ci');
+    if (cardapioImages) {
+      for (const { data: row } of cardapioImages) {
+        const value = row.filename || row.url;
+        if (row.bar_id != null) add(row, 'bar', row.bar_id, 'cardapio_image', value);
+        else if (row.organization_id != null) add({ ...row, organization_id: row.organization_id }, 'organization', row.organization_id, 'cardapio_image', value);
+        else add(row, 'bar', null, 'cardapio_image', value, 'unmapped');
+      }
+    }
+    const existing = await loadExistingAssets(client);
     const bucket = getBucket();
     if (bucket.name !== expectedBucket) throw Error('Resolved bucket mismatch');
     const inventory = new Set();
-    for (const prefix of ['cardapio/','events/','cardapio-agilizaiapp/','media/establishments/']) {
+    for (const prefix of ['cardapio/','events/','cardapio-agilizaiapp/','media/establishments/','places/','executive-events/']) {
       let options = { prefix, autoPaginate: false, maxResults: 1000 };
       while (options) {
         const [files, next] = await bucket.getFiles(options);
@@ -134,5 +187,5 @@ async function main() {
   } catch (e) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); await pool.end(); }
 }
-module.exports = { normalize, array, candidates, plan };
+module.exports = { normalize, array, candidates, plan, queryOptional, loadExistingAssets };
 if (require.main === module) main().catch(e => { console.error('Recovery failed:', e.message); process.exitCode = 1; });

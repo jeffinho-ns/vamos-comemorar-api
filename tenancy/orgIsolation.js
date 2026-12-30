@@ -10,6 +10,46 @@
 
 const { loadUserScope } = require('./tenantScope');
 
+async function filterScopeByActiveOrganization(pool, user, scope) {
+  if (!scope) {
+    return { organizationIds: [], establishmentIds: [] };
+  }
+  if (scope.isAdmin === true || scope.isSuperAdmin === true) return scope;
+  const active = Number(user && user.active_organization_id);
+  if (!Number.isFinite(active) || active <= 0) return scope;
+  const organizationIds = (scope.organizationIds || [])
+    .map(Number)
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (organizationIds.length && !organizationIds.includes(active)) {
+    return { ...scope, organizationIds: [], establishmentIds: [] };
+  }
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, legacy_place_id, legacy_bar_id
+         FROM meu_backup_db.establishments
+        WHERE organization_id = $1`,
+      [active],
+    );
+    const allowed = new Set();
+    for (const row of rows) {
+      for (const value of [row.id, row.legacy_place_id, row.legacy_bar_id]) {
+        const id = Number(value);
+        if (Number.isFinite(id) && id > 0) allowed.add(id);
+      }
+    }
+    const establishmentIds = (scope.establishmentIds || [])
+      .map(Number)
+      .filter((id) => Number.isFinite(id) && id > 0 && allowed.has(id));
+    return {
+      ...scope,
+      organizationIds: organizationIds.includes(active) ? [active] : organizationIds,
+      establishmentIds,
+    };
+  } catch (_) {
+    return { ...scope, organizationIds: [], establishmentIds: [] };
+  }
+}
+
 async function resolveActorScope(pool, user) {
   if (!user || !user.id) {
     return { isSuperAdmin: false, organizationIds: [], establishmentIds: [] };
@@ -18,10 +58,15 @@ async function resolveActorScope(pool, user) {
     return { isSuperAdmin: true, organizationIds: [], establishmentIds: [] };
   }
   const scope = await loadUserScope(pool, user);
-  return {
+  const filtered = await filterScopeByActiveOrganization(pool, user, {
     isSuperAdmin: false,
     organizationIds: scope.organizationIds || [],
     establishmentIds: scope.establishmentIds || [],
+  });
+  return {
+    isSuperAdmin: false,
+    organizationIds: filtered.organizationIds || [],
+    establishmentIds: filtered.establishmentIds || [],
   };
 }
 
@@ -49,47 +94,41 @@ async function resolveAccessibleBarIds(pool, actorScope) {
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0);
 
-  try {
-    if (orgIds.length > 0) {
-      const { rows } = await pool.query(
-        `SELECT legacy_bar_id, legacy_place_id, name, config
-           FROM meu_backup_db.establishments
-          WHERE organization_id = ANY($1::int[])
-            AND (legacy_bar_id IS NOT NULL OR legacy_place_id IS NOT NULL)`,
-        [orgIds],
-      );
-      for (const row of rows) {
-        const barId = Number(row.legacy_bar_id);
-        const placeId = Number(row.legacy_place_id);
-        if (Number.isFinite(barId) && barId > 0) ids.add(barId);
-        if (Number.isFinite(placeId) && placeId > 0) ids.add(placeId);
-        // Place ≠ bar: se legacy_bar_id estiver null, usa regras/perfil (Sitio → 15).
-        try {
-          const {
-            resolveCardapioBarIdForEstablishmentRow,
-            previewMergedRules,
-          } = require('../services/establishmentRules');
-          const rules = previewMergedRules(row.config || {}, row.name, placeId || barId);
-          const resolved = resolveCardapioBarIdForEstablishmentRow(row, rules);
-          if (Number.isFinite(resolved) && resolved > 0) ids.add(resolved);
-        } catch (_) {
-          /* ignore */
-        }
-      }
-    }
+  const seedIds = [...ids];
+  if (!seedIds.length) return [];
 
-    const seedIds = [...ids];
-    if (seedIds.length > 0) {
-      const { rows } = await pool.query(
-        `SELECT legacy_bar_id
-           FROM meu_backup_db.establishments
-          WHERE legacy_place_id = ANY($1::int[])
-            AND legacy_bar_id IS NOT NULL`,
-        [seedIds],
-      );
-      for (const row of rows) {
-        const barId = Number(row.legacy_bar_id);
-        if (Number.isFinite(barId) && barId > 0) ids.add(barId);
+  try {
+    const params = [seedIds];
+    let orgFilter = '';
+    if (orgIds.length > 0) {
+      params.push(orgIds);
+      orgFilter = ' AND organization_id = ANY($2::int[])';
+    }
+    const { rows } = await pool.query(
+      `SELECT id, legacy_bar_id, legacy_place_id, name, config
+         FROM meu_backup_db.establishments
+        WHERE (id = ANY($1::int[])
+            OR legacy_place_id = ANY($1::int[])
+            OR legacy_bar_id = ANY($1::int[]))
+          ${orgFilter}`,
+      params,
+    );
+    for (const row of rows) {
+      const barId = Number(row.legacy_bar_id);
+      const placeId = Number(row.legacy_place_id);
+      if (Number.isFinite(barId) && barId > 0) ids.add(barId);
+      if (Number.isFinite(placeId) && placeId > 0) ids.add(placeId);
+      // Place ≠ bar: se legacy_bar_id estiver null, usa regras/perfil (Sitio → 15).
+      try {
+        const {
+          resolveCardapioBarIdForEstablishmentRow,
+          previewMergedRules,
+        } = require('../services/establishmentRules');
+        const rules = previewMergedRules(row.config || {}, row.name, placeId || barId);
+        const resolved = resolveCardapioBarIdForEstablishmentRow(row, rules);
+        if (Number.isFinite(resolved) && resolved > 0) ids.add(resolved);
+      } catch (_) {
+        /* ignore */
       }
     }
   } catch (_) {
@@ -179,6 +218,7 @@ function sqlBarIdsInScope(barIds, column, startIndex) {
 
 module.exports = {
   resolveActorScope,
+  filterScopeByActiveOrganization,
   canAccessOperationalEstablishment,
   resolveAccessibleBarIds,
   canAccessBarId,

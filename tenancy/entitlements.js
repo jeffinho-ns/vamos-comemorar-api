@@ -132,6 +132,7 @@ async function resolveEntitlementsUncached(pool, user) {
         modules: [],
         permissions: [],
         organizationId: null,
+        organizationIds: scope.organizationIds || [],
         contextRequired: true,
         menuAccess,
         biMenuAccess,

@@ -31,7 +31,7 @@ WITH bar_arrays AS (
     ('event_combo', e.imagem_do_combo::text)
   ) v(source, ref)
   UNION ALL
-  SELECT e.id, e.establishment_id, 'operational', v.source, v.ref, NULL
+  SELECT e.id, e.establishment_id, 'bar', v.source, v.ref, NULL
   FROM executive_events e CROSS JOIN LATERAL (VALUES
     ('executive_logo', e.logo_url::text),
     ('executive_cover', e.cover_image_url::text)

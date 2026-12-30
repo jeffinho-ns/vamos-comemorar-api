@@ -333,7 +333,7 @@ app.use('/api/birthday-reservations', birthdayReservationsRouter);
 // Montando as rotas de forma correta e separada
 // A rota de upload agora está em /api/images, como você sugeriu
 app.use('/api/images', imagesRouter(pool));
-// New media catalog is opt-in; legacy routes remain unchanged.
+// New media catalog is opt-in. Legacy management routes isolate tenant independently of this flag.
 if (process.env.ESTABLISHMENT_MEDIA_ENABLED === 'true') {
   app.use('/api/media', require('./routes/establishmentMedia')(pool));
 }

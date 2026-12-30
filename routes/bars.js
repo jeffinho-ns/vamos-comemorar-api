@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const optionalAuth = require('../middleware/optionalAuth');
 const authenticateToken = require('../middleware/auth');
+const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const {
   loadListFilterForRequest,
   sqlBarIsolation,
@@ -9,13 +10,23 @@ const {
 } = require('../tenancy/establishmentListIsolation');
 const {
   resolveActorScope,
-  canAccessOperationalEstablishment,
+  canAccessBarId,
 } = require('../tenancy/orgIsolation');
+const {
+  actorCanWriteLegacyMedia,
+  actorCanCreateHouse,
+} = require('../services/establishmentMediaLegacyGuard');
 
 module.exports = (pool) => {
     router.use(optionalAuth);
     // Rota para criar um novo estabelecimento
-    router.post('/', async (req, res) => {
+    router.post('/', authenticateToken, tenantMiddleware(), async (req, res) => {
+        if (!(await actorCanWriteLegacyMedia(pool, req))) {
+            return res.status(403).json({ error: 'Acesso somente leitura.' });
+        }
+        if (!(await actorCanCreateHouse(pool, req))) {
+            return res.status(403).json({ error: 'Somente administrador da organização pode criar casas.' });
+        }
         const { 
             name, slug, description, logoUrl, coverImageUrl, coverImages, address, rating, 
             reviewsCount, latitude, longitude, amenities, popupImageUrl,
@@ -139,6 +150,13 @@ module.exports = (pool) => {
             } = require('../services/establishmentLegacyAdapter');
 
             const listFilter = await loadListFilterForRequest(pool, req);
+            if (listFilter.mode === 'context_required') {
+                return res.status(409).json({
+                    success: false,
+                    error: 'context_required',
+                    organizationIds: listFilter.organizationIds,
+                });
+            }
             const isolation = sqlBarIsolation(listFilter, 1);
 
             // Estabelecimentos arquivados no Super Admin não aparecem em nenhuma listagem.
@@ -190,8 +208,21 @@ module.exports = (pool) => {
                 return res.status(404).json({ error: 'Estabelecimento não encontrado.' });
             }
             if (req.user) {
-                const actor = await resolveActorScope(pool, req.user);
-                if (!canAccessOperationalEstablishment(actor, id)) {
+                const requested = Number(req.headers && req.headers['x-organization-id']);
+                const scopedUser =
+                    Number.isFinite(requested) && requested > 0
+                        ? { ...req.user, active_organization_id: requested }
+                        : req.user;
+                const listFilter = await loadListFilterForRequest(pool, { ...req, user: scopedUser });
+                if (listFilter.mode === 'context_required') {
+                    return res.status(409).json({
+                        success: false,
+                        error: 'context_required',
+                        organizationIds: listFilter.organizationIds,
+                    });
+                }
+                const actor = await resolveActorScope(pool, scopedUser);
+                if (!(await canAccessBarId(pool, actor, id))) {
                     return res.status(404).json({ error: 'Estabelecimento não encontrado.' });
                 }
             }
@@ -204,10 +235,13 @@ module.exports = (pool) => {
     });
 
     // Rota para atualizar um estabelecimento
-    router.put('/:id', authenticateToken, async (req, res) => {
+    router.put('/:id', authenticateToken, tenantMiddleware(), async (req, res) => {
         const { id } = req.params;
+        if (!(await actorCanWriteLegacyMedia(pool, req))) {
+            return res.status(403).json({ error: 'Acesso somente leitura.' });
+        }
         const actor = await resolveActorScope(pool, req.user);
-        if (!canAccessOperationalEstablishment(actor, id)) {
+        if (!(await canAccessBarId(pool, actor, id))) {
             return res.status(404).json({ error: 'Estabelecimento não encontrado.' });
         }
         const { 
@@ -264,11 +298,14 @@ module.exports = (pool) => {
     });
 
     // Rota para excluir um estabelecimento
-    router.delete('/:id', authenticateToken, async (req, res) => {
+    router.delete('/:id', authenticateToken, tenantMiddleware(), async (req, res) => {
         const { id } = req.params;
         try {
+            if (!(await actorCanWriteLegacyMedia(pool, req))) {
+                return res.status(403).json({ error: 'Acesso somente leitura.' });
+            }
             const actor = await resolveActorScope(pool, req.user);
-            if (!canAccessOperationalEstablishment(actor, id)) {
+            if (!(await canAccessBarId(pool, actor, id))) {
                 return res.status(404).json({ error: 'Estabelecimento não encontrado.' });
             }
             await pool.query('DELETE FROM bars WHERE id = $1', [id]);

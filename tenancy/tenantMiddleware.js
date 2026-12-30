@@ -13,6 +13,7 @@
 
 const { isSaasObserving, isSaasEnforced } = require('./featureFlags');
 const { loadUserScope, canAccessEstablishment } = require('./tenantScope');
+const { filterScopeByActiveOrganization } = require('./orgIsolation');
 const { runWithRequestTenant } = require('./requestContext');
 const { selectActiveOrganization } = require('./activeOrganization');
 const { closureReadAllowed } = require('../commercial/enforceOnRequest');
@@ -94,10 +95,17 @@ function tenantMiddleware(options = {}) {
       );
     }
 
+    const activeUser = primaryOrganizationId
+      ? { ...req.user, active_organization_id: primaryOrganizationId }
+      : req.user;
+    const filteredScope = isAdmin
+      ? scope
+      : await filterScopeByActiveOrganization(pool, activeUser, scope);
+
     req.tenant = {
       isAdmin,
-      organizationIds: scope.organizationIds,
-      establishmentIds: scope.establishmentIds,
+      organizationIds: isAdmin ? scope.organizationIds : (filteredScope.organizationIds || scope.organizationIds),
+      establishmentIds: isAdmin ? scope.establishmentIds : (filteredScope.establishmentIds || []),
       establishmentId: requestedEst,
       primaryOrganizationId,
     };
@@ -105,7 +113,7 @@ function tenantMiddleware(options = {}) {
     const allowed =
       isAdmin ||
       requestedEst == null ||
-      canAccessEstablishment({ ...scope, isAdmin }, requestedEst);
+      canAccessEstablishment({ ...filteredScope, isAdmin }, requestedEst);
 
     const missingRequired = requireEstablishment && requestedEst == null && !isAdmin;
 
@@ -140,8 +148,8 @@ function tenantMiddleware(options = {}) {
 
     req.tenant = {
       isAdmin,
-      organizationIds: scope.organizationIds,
-      establishmentIds: scope.establishmentIds,
+      organizationIds: isAdmin ? scope.organizationIds : (filteredScope.organizationIds || []),
+      establishmentIds: isAdmin ? scope.establishmentIds : (filteredScope.establishmentIds || []),
       establishmentId: requestedEst,
       primaryOrganizationId,
       organizationStatus,

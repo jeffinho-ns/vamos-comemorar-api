@@ -2,6 +2,8 @@ const express = require('express');
 const firebaseStorage = require('../services/firebaseStorageAdminService');
 const { limiter60PerMin, limiter20PerMinNoRef } = require('../middleware/rateLimiters');
 const { hotlinkProtection, buildAllowedHostsFromConfig } = require('../middleware/hotlinkProtection');
+const { normalizePublicImagePath } = require('../services/publicImagePath');
+const { isPrivateMediaPath } = require('../services/establishmentMediaFolders');
 
 const router = express.Router();
 
@@ -23,8 +25,9 @@ router.get(
   hotlinkProtection({ allowedHosts }),
   async (req, res) => {
   try {
-    const objectPath = decodeURIComponent(String(req.params[0] || '').trim());
-    if (!objectPath) return res.status(400).json({ error: 'objectPath é obrigatório' });
+    const objectPath = normalizePublicImagePath(req.params[0]);
+    if (!objectPath) return res.status(400).json({ error: 'objectPath inválido' });
+    if (isPrivateMediaPath(objectPath)) return res.status(404).end();
 
     const file = firebaseStorage.getBucket().file(objectPath);
 

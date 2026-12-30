@@ -6,8 +6,20 @@ const fs = require('fs/promises');
 const { customAlphabet } = require('nanoid');
 const firebaseStorage = require('../services/firebaseStorageAdminService');
 const sharp = require('sharp');
+const {
+  requireLegacyMediaAuth,
+  requireLegacyMediaWrite,
+  resolveActorBarIds,
+  imageBelongsToActor,
+} = require('../services/establishmentMediaLegacyGuard');
+const {
+  unlinkQuiet,
+  resolveLegacyUploadTarget,
+  insertCardapioImage,
+} = require('../services/establishmentMediaUpload');
 
 const router = express.Router();
+router.use(requireLegacyMediaAuth);
 
 const MAX_UPLOAD_MB = 100;
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
@@ -72,7 +84,7 @@ async function optimizeImage({ filePath, mimetype }) {
     };
   }
 
-  const pipeline = sharp(filePath, { failOnError: false }).rotate();
+  const pipeline = sharp(filePath, { failOnError: false, limitInputPixels: 25000000 }).rotate();
 
   pipeline.resize({
     width: 2000,
@@ -123,11 +135,11 @@ async function generateVariants({ buffer, extension, contentType }) {
   }
 
   // Gerar a partir do buffer já convertido (webp) para reduzir custo.
-  const thumbBuffer = await sharp(buffer, { failOnError: false })
+  const thumbBuffer = await sharp(buffer, { failOnError: false, limitInputPixels: 25000000 })
     .resize({ width: 300, height: 300, fit: 'inside', withoutEnlargement: true })
     .toBuffer();
 
-  const mediumBuffer = await sharp(buffer, { failOnError: false })
+  const mediumBuffer = await sharp(buffer, { failOnError: false, limitInputPixels: 25000000 })
     .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
     .toBuffer();
 
@@ -142,7 +154,7 @@ async function generateVariants({ buffer, extension, contentType }) {
 const nanoid = customAlphabet('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', 10);
 
 // Rota de upload unificada para todos os tipos de imagem
-router.post('/upload', upload.single('image'), handleMulterError, async (req, res) => {
+router.post('/upload', requireLegacyMediaWrite, upload.single('image'), handleMulterError, async (req, res) => {
   console.log('📤 Iniciando upload de imagem para Firebase Storage...');
   const pool = req.app.get('pool');
 
@@ -157,8 +169,12 @@ router.post('/upload', upload.single('image'), handleMulterError, async (req, re
   }
 
   const file = req.file;
-  const folder = req.body.folder || 'cardapio-agilizaiapp';
-  const safeFolder = String(folder).replace(/^\/+/, '').replace(/\/+$/, '');
+  const target = await resolveLegacyUploadTarget(pool, req);
+  if (target.status !== 200) {
+    await unlinkQuiet(file.path, fs);
+    return res.status(target.status).json({ error: target.error });
+  }
+  const { safeFolder, entityId, organizationId, barId } = target;
   let processed = null;
   
   try {
@@ -226,24 +242,11 @@ router.post('/upload', upload.single('image'), handleMulterError, async (req, re
       mimeType: variants.full.contentType,
       url: fullProxyUrl,
       type: req.body.type || 'general',
-      entityId: req.body.entityId || null,
+      entityId,
       entityType: req.body.entityType || null,
     };
 
-    const result = await pool.query(
-      `INSERT INTO cardapio_images (filename, original_name, file_size, mime_type, url, type, entity_id, entity_type) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [
-        imageData.filename,
-        imageData.originalName,
-        imageData.fileSize,
-        imageData.mimeType,
-        imageData.url,
-        imageData.type,
-        imageData.entityId,
-        imageData.entityType,
-      ],
-    );
+    const result = await insertCardapioImage(pool, imageData, organizationId, barId);
 
     console.log(`✅ Imagem salva no banco: ID ${result.rows[0].id}, Filename: ${paths.full}`);
 
@@ -294,12 +297,54 @@ router.get('/list', async (req, res) => {
     const params = [];
     let paramIndex = 1;
 
+    const mediaScope = await resolveActorBarIds(pool, req.user);
+    if (Array.isArray(mediaScope.barIds) && !mediaScope.barIds.length) {
+      return res.json({ success: true, images: [] });
+    }
+
     if (type) { query += ` AND type = $${paramIndex++}`; params.push(type); }
     if (entityType) { query += ` AND entity_type = $${paramIndex++}`; params.push(entityType); }
     if (entityId) { query += ` AND entity_id = $${paramIndex++}`; params.push(entityId); }
 
     query += ' ORDER BY uploaded_at DESC';
-    const result = await pool.query(query, params);
+    let result;
+    try {
+      if (mediaScope && Array.isArray(mediaScope.barIds)) {
+        const scopedQuery = query.replace(
+          'WHERE 1=1',
+          `WHERE 1=1 AND (
+            (
+              organization_id = ANY($${paramIndex}::int[])
+              AND (bar_id IS NULL OR bar_id = ANY($${paramIndex + 1}::int[]))
+            )
+            OR (
+              organization_id IS NULL
+              AND bar_id = ANY($${paramIndex + 1}::int[])
+            )
+          )`
+        );
+        result = await pool.query(scopedQuery, [
+          ...params,
+          mediaScope.organizationIds.length ? mediaScope.organizationIds : [-1],
+          mediaScope.barIds,
+        ]);
+      } else {
+        result = await pool.query(query, params);
+      }
+    } catch (scopeErr) {
+      if (!mediaScope || !Array.isArray(mediaScope.barIds)) throw scopeErr;
+      try {
+        result = await pool.query(
+          query.replace('WHERE 1=1', `WHERE 1=1 AND bar_id = ANY($${paramIndex}::int[])`),
+          [...params, mediaScope.barIds]
+        );
+      } catch (legacyErr) {
+        if (!legacyErr || legacyErr.code !== '42703') throw legacyErr;
+        // Sem organization_id/bar_id não há como distinguir casa de outra org
+        // com o mesmo entity_id. Fail-closed: lista vazia até a migration.
+        result = { rows: [] };
+      }
+    }
 
     res.json({ success: true, images: result.rows });
   } catch (error) {
@@ -309,7 +354,7 @@ router.get('/list', async (req, res) => {
 });
 
 // Deleta imagem
-router.delete('/:imageId', async (req, res) => {
+router.delete('/:imageId', requireLegacyMediaWrite, async (req, res) => {
   const pool = req.app.get('pool');
 
   if (!pool) return res.status(500).json({ error: 'Pool de conexão indisponível' });
@@ -320,6 +365,9 @@ router.delete('/:imageId', async (req, res) => {
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Imagem não encontrada' });
     const image = result.rows[0];
+    if (!(await imageBelongsToActor(pool, req, image))) {
+      return res.status(404).json({ error: 'Imagem não encontrada' });
+    }
 
     await pool.query('DELETE FROM cardapio_images WHERE id = $1', [imageId]);
 
@@ -348,6 +396,9 @@ router.get('/:imageId', async (req, res) => {
     const result = await pool.query('SELECT * FROM cardapio_images WHERE id = $1', [imageId]);
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Imagem não encontrada' });
+    if (!(await imageBelongsToActor(pool, req, result.rows[0]))) {
+      return res.status(404).json({ error: 'Imagem não encontrada' });
+    }
 
     res.json({ success: true, image: result.rows[0] });
   } catch (error) {

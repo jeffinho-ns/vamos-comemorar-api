@@ -32,10 +32,24 @@ test('admin da nova org só vê casas da própria organização', () => {
   assert.deepEqual(filter.organizationIds, [99]);
   const placeSql = sqlPlaceIsolation(filter, 1);
   assert.match(placeSql.sql, /organization_id = ANY/i);
-  assert.deepEqual(placeSql.params, [[99]]);
+  assert.match(placeSql.sql, /legacy_place_id = ANY/i);
+  assert.deepEqual(placeSql.params, [[99], [501, 502]]);
   const barSql = sqlBarIsolation(filter, 1);
   assert.match(barSql.sql, /legacy_bar_id = b\.id/i);
-  assert.deepEqual(barSql.params, [[99]]);
+  assert.match(barSql.sql, /legacy_place_id = ANY/i);
+  assert.deepEqual(barSql.params, [[99], [501, 502]]);
+});
+
+test('colaborador de uma casa na org não lista as demais casas', () => {
+  const filter = resolveEstablishmentListFilter(
+    { id: 10, is_super_admin: false, role: 'staff' },
+    { isAdmin: false, organizationIds: [1], establishmentIds: [10, 15] },
+  );
+  assert.equal(filter.mode, 'organization');
+  const barSql = sqlBarIsolation(filter, 1);
+  assert.deepEqual(barSql.params, [[1], [10, 15]]);
+  const placeSql = sqlPlaceIsolation(filter, 1);
+  assert.deepEqual(placeSql.params, [[1], [10, 15]]);
 });
 
 test('autenticado sem org e sem casas não vê o universo de estabelecimentos', () => {
