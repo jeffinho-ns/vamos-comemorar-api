@@ -8,6 +8,7 @@ const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const { limiter60PerMin } = require('../middleware/rateLimiters');
 const { authorizeMediaHouse, listAuthorizedMediaEstablishments } = require('../services/establishmentMediaAccess');
 const { listMediaAssets } = require('../services/establishmentMediaCatalog');
+const { persistUploadedAsset } = require('../services/establishmentMediaCatalogWrite');
 const { isEstablishmentMediaEnabled, parseMediaModule, safeOriginalFilename } = require('../services/establishmentMediaFlags');
 const storage = require('../services/firebaseStorageAdminService');
 
@@ -112,22 +113,28 @@ module.exports = function establishmentMediaRouter(pool) {
       return res.status(400).json({ error: 'Imagem inválida.' });
     }
     const path = 'media/establishments/' + req.mediaHouse.id + '/' + randomUUID() + '.webp';
+    const uploadRunId = 'upload-' + randomUUID();
     try {
       await storage.uploadBuffer({ objectPath: path, buffer, contentType: 'image/webp' });
-      const result = await pool.query(
-        `INSERT INTO meu_backup_db.media_assets
-          (establishment_id, uploaded_by_user_id, storage_path, original_filename, mime_type, file_size)
-          VALUES ($1,$2,$3,$4,$5,$6)
-          RETURNING id, establishment_id, storage_path, original_filename, mime_type, file_size, created_at`,
-        [req.mediaHouse.id, req.user.id, path, safeOriginalFilename(req.file.originalname), 'image/webp', buffer.length]
-      );
-      res.status(201).json({ asset: serialize(result.rows[0]) });
     } catch (err) {
-      // Do not delete on ambiguous DB failure: the insert might have committed.
-      // Reconcile orphan paths separately before any physical deletion.
-      console.error('[media] upload failed', path, err.message);
-      res.status(503).json({ error: 'Não foi possível confirmar o cadastro da imagem.' });
+      console.error('[media] storage upload failed', path, err.message);
+      return res.status(503).json({ error: 'Não foi possível confirmar o cadastro da imagem.' });
     }
+    // Não apaga o objeto se o insert falhar ou se a confirmação da transação for incerta.
+    const persisted = await persistUploadedAsset(pool, {
+      establishmentId: req.mediaHouse.id,
+      userId: req.user.id,
+      organizationId: req.mediaHouse.organization_id,
+      storagePath: path,
+      originalFilename: safeOriginalFilename(req.file.originalname),
+      mimeType: 'image/webp',
+      fileSize: buffer.length,
+      runId: uploadRunId,
+    });
+    if (persisted.status !== 201) {
+      return res.status(persisted.status).json({ error: persisted.error });
+    }
+    return res.status(201).json({ asset: serialize(persisted.asset) });
   });
   return router;
 };

@@ -28,6 +28,7 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
 
   process.env.JWT_SECRET = SECRET;
   process.env.ESTABLISHMENT_MEDIA_ENABLED = 'true';
+  process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = '100,101,202';
   process.env.SAAS_MODE = 'off';
 
   const pool = new Pool({

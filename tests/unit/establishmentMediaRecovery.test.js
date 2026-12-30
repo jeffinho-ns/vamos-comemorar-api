@@ -39,7 +39,7 @@ test('missing object remains pending even for mapped events',()=>{
   assert.equal(r.ready.length,0); assert.equal(r.pending.length,2);
 });
 test('uniquely mapped event with existing storage object can be ready',()=>{
-  const r=plan(houses,[ref(10,'events/sitio.webp','operational')],new Set(['events/sitio.webp']),[],bucket,origin);
+  const r=plan(houses,[{...ref(10,'events/sitio.webp','operational'),organization_id:1}],new Set(['events/sitio.webp']),[],bucket,origin);
   assert.equal(r.ready.length,1); assert.equal(r.ready[0].establishment_id,101);
 });
 test('ambiguous event mapping stays pending',()=>{
@@ -48,7 +48,7 @@ test('ambiguous event mapping stays pending',()=>{
   assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'ambiguous');
 });
 test('places logo maps uniquely by place id',()=>{
-  const r=plan(houses,[{legacy_id:10,value:'places/logo.webp',kind:'operational',source:'place_logo',source_id:10}],new Set(['places/logo.webp']),[],bucket,origin);
+  const r=plan(houses,[{legacy_id:10,value:'places/logo.webp',kind:'operational',source:'place_logo',source_id:10,organization_id:1}],new Set(['places/logo.webp']),[],bucket,origin);
   assert.equal(r.ready.length,1); assert.equal(r.ready[0].establishment_id,101);
 });
 test('establishment logo maps by canonical id',()=>{
@@ -63,6 +63,15 @@ test('executive events map as bar ids',()=>{
   const r=plan(houses,[ref(15,object,'bar')],new Set([object]),[],bucket,origin);
   assert.equal(r.ready.length,1); assert.equal(r.ready[0].establishment_id,101);
 });
+test('executive events with proven place origin use place namespace',()=>{
+  const r=plan(houses,[{legacy_id:10,value:object,kind:'executive',source:'executive_logo',source_id:1}],new Set([object]),[],bucket,origin);
+  assert.equal(r.ready.length,1); assert.equal(r.ready[0].establishment_id,101);
+});
+test('executive events with colliding place and bar stay pending',()=>{
+  const collide=[...houses,{id:203,organization_id:2,name:'Casa B Bar 10',legacy_place_id:31,legacy_bar_id:10}];
+  const r=plan(collide,[{legacy_id:10,value:object,kind:'executive',source:'executive_logo',source_id:8}],new Set([object]),[],bucket,origin);
+  assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'ambiguous');
+});
 test('cardapio_images with organization stay pending when org has one mapping wait they map uniquely by org only as review',()=>{
   const matches = candidates(houses, 1, 'organization');
   assert.equal(matches.length, 1);
@@ -76,11 +85,36 @@ test('cardapio_images with bar_id can be ready',()=>{
 test('dry-run treats missing media_assets as empty', async () => {
   const client = {
     query: async (sql) => {
-      if (sql === 'SAVEPOINT media_optional' || sql === 'ROLLBACK TO SAVEPOINT media_optional' || sql === 'RELEASE SAVEPOINT media_optional') return { rows: [] };
+      if (String(sql).includes('SAVEPOINT')) return { rows: [] };
       const err = new Error('missing'); err.code = '42P01'; throw err;
     }
   };
   assert.deepEqual(await loadExistingAssets(client), []);
+});
+test('logically deleted catalog rows are not recovered', () => {
+  const r = plan(
+    houses,
+    [ref(15)],
+    new Set([object]),
+    [{ establishment_id: 101, storage_path: object, deleted_at: '2026-01-01' }],
+    bucket,
+    origin
+  );
+  assert.equal(r.ready.length, 0);
+  assert.equal(r.pending[0].reason, 'logically_deleted');
+});
+test('recovery refuses missing staging lock', () => {
+  const { requireRecoveryEnv } = require('../../services/establishmentMediaRecovery');
+  assert.throws(() => requireRecoveryEnv({}), /staging configuration required/);
+  assert.throws(
+    () => requireRecoveryEnv({
+      MEDIA_STAGING_DATABASE_URL: 'postgresql://local',
+      MEDIA_STAGING_DATABASE_NAME: 'staging',
+      MEDIA_STAGING_BUCKET: 'bucket',
+      MEDIA_RECOVERY_ENV: 'production',
+    }),
+    /staging configuration required/
+  );
 });
 test('audit env is required', () => {
   assert.throws(() => requireAuditEnv({}), /auditoria ausente/);
@@ -109,15 +143,17 @@ test('shared upload folders reject private prefixes',()=>{
 test('audit collect works without media_assets and counts places', async () => {
   const client = {
     query: async (sql, params) => {
-      if (String(sql).includes('to_regclass')) {
+      const text = String(sql);
+      if (text.includes('SAVEPOINT')) return { rows: [] };
+      if (text.includes('to_regclass')) {
         const name = String(params && params[0] || '');
         if (name.includes('media_assets')) return { rows: [{ oid: null }] };
         return { rows: [{ oid: 't' }] };
       }
-      if (String(sql).includes('FROM establishments') && String(sql).includes('legacy_bar_id')) {
-        return { rows: [{ id: 101, organization_id: 1, name: 'Casa A', legacy_bar_id: 15, legacy_place_id: 10 }] };
+      if (text.includes('FROM establishments') && text.includes('legacy_bar_id')) {
+        return { rows: [{ id: 101, organization_id: 1, name: 'Casa A', organization_name: 'Org A', legacy_bar_id: 15, legacy_place_id: 10 }] };
       }
-      return { rows: [{ establishments: 1, with_logo: 0, places: 1, photos: 0, refs: 0, bars: 0, events: 0 }] };
+      return { rows: [] };
     },
   };
   const report = await collectAudit(client);
@@ -127,4 +163,67 @@ test('audit collect works without media_assets and counts places', async () => {
   assert.ok(report.sources.places);
   assert.ok(report.sources.cardapio_images);
   assert.ok(report.sources.establishments);
+  assert.equal(report.referencesByHouse[0].references, 0);
+});
+
+test('existing catalog in another organization blocks recovery even without legacy reference', () => {
+  for (const deleted_at of [null, '2026-01-01']) {
+    const r = plan(houses, [ref(15)], new Set([object]),
+      [{ establishment_id: 202, storage_path: object, deleted_at }], bucket, origin);
+    assert.equal(r.ready.length, 0);
+    assert.equal(r.pending[0].reason, 'cross_organization_reference');
+  }
+});
+test('unknown existing catalog owner blocks recovery', () => {
+  const r = plan(houses, [ref(15)], new Set([object]),
+    [{ establishment_id: 999, storage_path: object }], bucket, origin);
+  assert.equal(r.ready.length, 0);
+  assert.equal(r.pending[0].reason, 'cross_organization_reference');
+});
+
+test('mixed operational reference without organization remains pending',()=>{ const r=plan(houses,[ref(10,object,'operational')],new Set([object]),[],bucket,origin); assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'event_source_review'); });
+test('place reference without organization remains pending',()=>{
+  const r=plan(houses,[ref(10,object,'place')],new Set([object]),[],bucket,origin);
+  assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'event_source_review');
+});
+test('incompatible organization is rejected',()=>{
+  const r=plan(houses,[{...ref(15),organization_id:2}],new Set([object]),[],bucket,origin);
+  assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'organization_conflict');
+});
+test('ambiguous place mapping is not auto-imported',()=>{
+  const amb=[...houses,{id:303,organization_id:3,name:'Dup',legacy_place_id:10,legacy_bar_id:77}];
+  const r=plan(amb,[{...ref(10,object,'place'),organization_id:1}],new Set([object]),[],bucket,origin);
+  assert.equal(r.ready.length,0); assert.equal(r.pending[0].reason,'ambiguous');
+});
+test('proven owner can be recovered',()=>{
+  const r=plan(houses,[{...ref(10,'places/logo.webp','place'),organization_id:1}],new Set(['places/logo.webp']),[],bucket,origin);
+  assert.equal(r.ready.length,1); assert.equal(r.ready[0].establishment_id,101);
+});
+test('audit env refuses administrative DATABASE_URL substitution',()=>{
+  assert.throws(() => requireAuditEnv({
+    MEDIA_AUDIT_DATABASE_URL: 'postgresql://admin@local/db',
+    MEDIA_AUDIT_DATABASE_NAME: 'db',
+    DATABASE_URL: 'postgresql://admin@local/db',
+  }), /DATABASE_URL administrativo/);
+});
+test('staging rollback requires run id and keeps staging lock',()=>{
+  const { requireRecoveryEnv } = require('../../services/establishmentMediaRecovery');
+  assert.throws(() => requireRecoveryEnv({
+    MEDIA_STAGING_DATABASE_URL: 'postgresql://local',
+    MEDIA_STAGING_DATABASE_NAME: 'staging',
+    MEDIA_STAGING_BUCKET: 'bucket',
+    MEDIA_RECOVERY_ENV: 'staging',
+    MEDIA_RECOVERY_ROLLBACK_CONFIRM: 'rollback-staging-only',
+  }, { rollback: true }), /MEDIA_RECOVERY_RUN_ID required/);
+});
+test('production recovery refuses staging env and mocked inventory',()=>{
+  const { requireProductionEnv } = require('../../scripts/saas/recover_establishment_media_production');
+  assert.throws(() => requireProductionEnv({ MEDIA_RECOVERY_ENV: 'staging' }), /production configuration required/);
+  assert.throws(() => requireProductionEnv({
+    MEDIA_RECOVERY_ENV: 'production',
+    MEDIA_PRODUCTION_DATABASE_URL: 'postgresql://local',
+    MEDIA_PRODUCTION_DATABASE_NAME: 'prodcopy',
+    MEDIA_PRODUCTION_BUCKET: 'bucket',
+    MEDIA_INVENTORY_MODE: 'mock',
+  }), /mocked inventory/);
 });
