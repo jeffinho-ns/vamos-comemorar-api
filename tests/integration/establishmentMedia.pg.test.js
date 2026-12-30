@@ -787,6 +787,9 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
     }
   } catch (err) {
     if (err && (err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND')) {
+      if (process.env.CI === 'true' || process.env.MEDIA_REQUIRE_PG === 'true') {
+        throw err;
+      }
       t.skip('Postgres descartavel 55432 indisponivel');
       return;
     }

@@ -14,6 +14,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: media_test
+          POSTGRES_PASSWORD: media_test_local_only
+          POSTGRES_DB: media_gallery_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,5 +40,8 @@ jobs:
         run: npm ci
       - name: Run existing API regression suite
         run: npm test
+        env:
+          MEDIA_REQUIRE_PG: "true"
+          MEDIA_TEST_DATABASE_URL: postgresql://media_test:media_test_local_only@127.0.0.1:55432/media_gallery_test
       - name: Run SaaS commercial unit tests
         run: node --test tests/unit/commercial*.test.js tests/unit/mercadoPagoSubscription.test.js tests/unit/phase15Hardening.test.js
