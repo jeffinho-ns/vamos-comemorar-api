@@ -8,6 +8,8 @@ const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
 const { resolveOrganizationIdForUser, resolveOrganizationIdForEstablishment } = require('../tenancy/resolveOrganizationId');
+const { canReadEstablishment, denyIfCannotReadEstablishment } = require('../tenancy/queryScope');
+const requireStaffUser = require('../tenancy/requireStaffUser');
 const { emitBiLiveChanged } = require('../utils/biLiveRealtime');
 // A função qrcode não é usada diretamente neste arquivo, pode ser removida se não for usada para geração de QR aqui
 // const qrcode = require('qrcode');
@@ -323,12 +325,13 @@ router.post('/', async (req, res) => {
     });
 
     // ROTA PARA BUSCAR DETALHES DE UMA ÚNICA RESERVA POR ID (GET /:id)
-    router.get('/:id', async (req, res) => {
+    router.get('/:id', auth, async (req, res) => {
         const { id } = req.params;
         try {
             const reservaRows = await pool.query(`
                 SELECT
                     r.id, r.user_id, r.evento_id,
+                    e.id_place AS place_id,
                     r.tipo_reserva AS brinde,
                     r.quantidade_convidados,
                     r.mesas,
@@ -358,6 +361,10 @@ router.post('/', async (req, res) => {
             if (!reservaRows.rows.length) return res.status(404).json({ error: "Reserva não encontrada" });
 
             const reserva = reservaRows.rows[0];
+            const isOwner = Number(req.user.id) === Number(reserva.user_id);
+            if (!isOwner && (reserva.place_id == null || !canReadEstablishment(req, reserva.place_id))) {
+                return res.status(404).json({ error: "Reserva não encontrada" });
+            }
 
             const convidadosResult = await pool.query('SELECT id, nome, status, data_checkin, qr_code, geo_checkin_status FROM convidados WHERE reserva_id = $1', [id]);
             const brindesResult = await pool.query('SELECT id, descricao, condicao_tipo, condicao_valor, status FROM brindes_regras WHERE reserva_id = $1', [id]);
@@ -378,11 +385,25 @@ router.post('/', async (req, res) => {
     // ==========================================================================================
     // ROTAS DE ATUALIZAÇÃO (PUT)
     // ==========================================================================================
-    router.put('/:id', async (req, res) => {
+    router.put('/:id', auth, async (req, res) => {
         const { id } = req.params;
         const { nome_lista, data_reserva, status } = req.body; 
 
         try {
+            const existing = await pool.query(
+                `SELECT r.id, r.user_id, e.id_place AS place_id
+                   FROM reservas r
+                   LEFT JOIN eventos e ON r.evento_id = e.id
+                  WHERE r.id = $1`,
+                [id],
+            );
+            if (!existing.rows[0]) {
+                return res.status(404).json({ error: "Reserva não encontrada" });
+            }
+            const isOwner = Number(req.user.id) === Number(existing.rows[0].user_id);
+            if (!isOwner && !denyIfCannotReadEstablishment(req, res, existing.rows[0].place_id, "Reserva não encontrada")) {
+                return;
+            }
             await pool.query(
                 `UPDATE reservas SET nome_lista = $1, data_reserva = $2, status = $3 WHERE id = $4`,
                 [nome_lista, data_reserva, status, id]
@@ -394,7 +415,7 @@ router.post('/', async (req, res) => {
         }
     });
 
-    router.put('/update-status/:id', async (req, res) => {
+    router.put('/update-status/:id', requireStaffUser, async (req, res) => {
         const { id } = req.params;
         const { status } = req.body;
 
@@ -403,6 +424,19 @@ router.post('/', async (req, res) => {
         }
     
         try {
+            const existing = await pool.query(
+                `SELECT r.id, e.id_place AS place_id
+                   FROM reservas r
+                   LEFT JOIN eventos e ON r.evento_id = e.id
+                  WHERE r.id = $1`,
+                [id],
+            );
+            if (!existing.rows[0]) {
+                return res.status(404).json({ message: 'Reserva não encontrada.' });
+            }
+            if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].place_id, 'Reserva não encontrada.')) {
+                return;
+            }
             const result = await pool.query('UPDATE reservas SET status = $1 WHERE id = $2', [status, id]);
             
             if (result.rowCount === 0) {

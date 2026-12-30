@@ -7,7 +7,8 @@ const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
 const { canonicalizeReservaEstablishmentId } = require('../services/reservaEstablishmentIds');
-const { isSaasEnforced } = require('../tenancy/featureFlags');
+const requireStaffUser = require('../tenancy/requireStaffUser');
+const { denyIfCannotReadEstablishment } = require('../tenancy/queryScope');
 const {
   getEstablishmentRules,
   buildAreasNameFilterSql,
@@ -77,7 +78,7 @@ async function adoptLegacyAreasForEstablishment(pool, establishmentId, rules) {
 
 async function areasScopeSql(pool, req, establishmentIdFromQuery) {
   const tenant = req && req.tenant;
-  if (!isSaasEnforced() || !tenant || tenant.isAdmin) {
+  if (!tenant || tenant.isAdmin) {
     if (establishmentIdFromQuery != null && !Number.isNaN(establishmentIdFromQuery)) {
       return areasFilterForEstablishment(pool, establishmentIdFromQuery);
     }
@@ -103,7 +104,7 @@ async function areasScopeSql(pool, req, establishmentIdFromQuery) {
 
 async function areaAllowedForScope(pool, req, area) {
   const tenant = req && req.tenant;
-  if (!isSaasEnforced() || !tenant || tenant.isAdmin) return true;
+  if (!tenant || tenant.isAdmin) return true;
   const ids = Array.isArray(tenant.establishmentIds)
     ? tenant.establishmentIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)
     : [];
@@ -256,7 +257,7 @@ module.exports = (pool) => {
    * @desc  Torna o estabelecimento autogerido: clona as áreas legadas visíveis
    *        (e suas mesas) para áreas próprias editáveis. Idempotente.
    */
-  router.post('/adopt', async (req, res) => {
+  router.post('/adopt', requireStaffUser, async (req, res) => {
     try {
       const establishmentIdRaw = req.body?.establishment_id ?? req.query.establishment_id;
       const establishmentIdNumber =
@@ -265,6 +266,10 @@ module.exports = (pool) => {
           : null;
       if (establishmentIdNumber == null || !Number.isFinite(establishmentIdNumber) || establishmentIdNumber <= 0) {
         return res.status(400).json({ success: false, error: 'Campo obrigatório: establishment_id.' });
+      }
+
+      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Estabelecimento não encontrado')) {
+        return;
       }
 
       const rules = await getEstablishmentRules(pool, establishmentIdNumber);
@@ -290,7 +295,7 @@ module.exports = (pool) => {
     }
   });
 
-  router.post('/', async (req, res) => {
+  router.post('/', requireStaffUser, async (req, res) => {
     try {
       const {
         name,
@@ -320,6 +325,10 @@ module.exports = (pool) => {
           success: false,
           error: 'Campo obrigatório: establishment_id (área deve pertencer a um estabelecimento).'
         });
+      }
+
+      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Estabelecimento não encontrado')) {
+        return;
       }
 
       const createRules = await getEstablishmentRules(pool, establishmentIdNumber);
@@ -385,7 +394,7 @@ module.exports = (pool) => {
    * @desc    Atualiza uma área existente
    * @access  Private
    */
-  router.put('/:id', async (req, res) => {
+  router.put('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const {
@@ -406,6 +415,10 @@ module.exports = (pool) => {
           success: false,
           error: 'Campo obrigatório: establishment_id.'
         });
+      }
+
+      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Área não encontrada')) {
+        return;
       }
 
       const putRules = await getEstablishmentRules(pool, establishmentIdNumber);
@@ -503,7 +516,7 @@ module.exports = (pool) => {
    * @desc    Deleta uma área (soft delete)
    * @access  Private
    */
-  router.delete('/:id', async (req, res) => {
+  router.delete('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
 
@@ -517,6 +530,10 @@ module.exports = (pool) => {
           success: false,
           error: 'Campo obrigatório: establishment_id.'
         });
+      }
+
+      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Área não encontrada')) {
+        return;
       }
 
       const delRules = await getEstablishmentRules(pool, establishmentIdNumber);

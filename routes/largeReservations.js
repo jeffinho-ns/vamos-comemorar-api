@@ -4,6 +4,7 @@ const express = require('express');
 const router = express.Router();
 const NotificationService = require('../services/notificationService');
 const optionalAuth = require('../middleware/optionalAuth');
+const requireStaffUser = require('../tenancy/requireStaffUser');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const reservasPermissionMiddleware = require('../tenancy/reservasPermissionMiddleware');
@@ -29,7 +30,7 @@ module.exports = (pool) => {
    * @desc    Lista todas as reservas grandes com filtros opcionais
    * @access  Private
    */
-    router.get('/', async (req, res) => {
+    router.get('/', requireStaffUser, async (req, res) => {
     try {
       const { date, status, area_id, establishment_id, limit, sort, order, include_cancelled } = req.query;
 
@@ -138,7 +139,7 @@ module.exports = (pool) => {
    * @desc    Busca uma reserva grande específica
    * @access  Private
    */
-  router.get('/:id', async (req, res) => {
+  router.get('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const query = `
@@ -712,7 +713,7 @@ module.exports = (pool) => {
    * @desc    Atualiza uma reserva grande existente
    * @access  Private
    */
-  router.put('/:id', async (req, res) => {
+  router.put('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const {
@@ -876,7 +877,7 @@ module.exports = (pool) => {
    * @desc    Deleta uma reserva grande
    * @access  Private
    */
-  router.delete('/:id', async (req, res) => {
+  router.delete('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
 
@@ -997,7 +998,7 @@ module.exports = (pool) => {
    * @desc    Busca estatísticas das reservas grandes para o dashboard
    * @access  Private
    */
-  router.get('/stats/dashboard', async (req, res) => {
+  router.get('/stats/dashboard', requireStaffUser, async (req, res) => {
     try {
       const today = new Date().toISOString().split('T')[0];
 
@@ -1208,7 +1209,7 @@ module.exports = (pool) => {
    * @desc    Faz check-in da reserva grande
    * @access  Private (Admin)
    */
-  router.post('/:id/checkin', async (req, res) => {
+  router.post('/:id/checkin', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
 
@@ -1226,6 +1227,10 @@ module.exports = (pool) => {
       }
 
       const reservation = reservationResult.rows[0];
+
+      if (!denyIfCannotReadEstablishment(req, res, reservation.establishment_id, 'Reserva grande não encontrada')) {
+        return;
+      }
 
       // Verificar se já fez check-in
       if (reservation.checked_in) {
@@ -1269,9 +1274,20 @@ module.exports = (pool) => {
    * @desc    Busca a lista de convidados de uma reserva grande
    * @access  Private
    */
-  router.get('/:id/guest-list', async (req, res) => {
+  router.get('/:id/guest-list', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
+
+      const reservationScope = await pool.query(
+        'SELECT establishment_id FROM large_reservations WHERE id = $1',
+        [id],
+      );
+      if (!reservationScope.rows[0]) {
+        return res.status(404).json({ success: false, error: 'Reserva grande não encontrada' });
+      }
+      if (!canReadEstablishment(req, reservationScope.rows[0].establishment_id)) {
+        return res.status(404).json({ success: false, error: 'Reserva grande não encontrada' });
+      }
 
       const guestListResult = await pool.query(
         `SELECT gl.*, COUNT(g.id) as total_guests

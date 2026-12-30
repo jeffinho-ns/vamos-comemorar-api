@@ -4,6 +4,7 @@ const express = require('express');
 const router = express.Router();
 const NotificationService = require('../services/notificationService');
 const authenticateToken = require('../middleware/auth');
+const requireStaffUser = require('../tenancy/requireStaffUser');
 const { logAction } = require('../middleware/actionLogger');
 const { getRooftopFlowRoomFromReservation, getRooftopFlowRoomFromGuestList, emitRooftopQueueRefresh } = require('../utils/rooftopFlowSocket');
 const { loadActiveRestaurantAreas } = require('../services/conversationEngine/helpers');
@@ -17,7 +18,6 @@ const {
   canReadEstablishment,
   denyIfCannotReadEstablishment,
 } = require('../tenancy/queryScope');
-const { isSaasEnforced } = require('../tenancy/featureFlags');
 const establishmentRules = require('../services/establishmentRules');
 const {
   isSecondGiroBistro,
@@ -432,7 +432,7 @@ module.exports = (pool) => {
    * @desc    Lista todas as reservas do restaurante com filtros opcionais
    * @access  Private
    */
-  router.get('/', async (req, res) => {
+  router.get('/', requireStaffUser, async (req, res) => {
     try {
       const { date, status, area_id, establishment_id, limit, sort, order, include_cancelled } = req.query;
       
@@ -817,7 +817,7 @@ module.exports = (pool) => {
    * @desc    Capacidade da área da reserva (aviso ao confirmar Camarote/VIP/Rooftop)
    * @access  Private
    */
-  router.get('/:id/area-capacity', async (req, res) => {
+  router.get('/:id/area-capacity', requireStaffUser, async (req, res) => {
     try {
       const id = parseInt(String(req.params.id || ''), 10);
       if (!Number.isFinite(id) || id <= 0) {
@@ -852,7 +852,7 @@ module.exports = (pool) => {
    * @desc    Busca estatísticas para o dashboard
    * @access  Private
    */
-  router.get('/stats/dashboard', async (req, res) => {
+  router.get('/stats/dashboard', requireStaffUser, async (req, res) => {
     try {
       const today = new Date().toISOString().split('T')[0];
 
@@ -905,7 +905,7 @@ module.exports = (pool) => {
    * @desc    Busca uma reserva específica
    * @access  Private
    */
-  router.get('/:id', async (req, res) => {
+  router.get('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
 
@@ -1792,7 +1792,7 @@ module.exports = (pool) => {
    * @desc    Atualiza uma reserva existente
    * @access  Private
    */
-  router.put('/:id', async (req, res) => {
+  router.put('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const {
@@ -2230,7 +2230,7 @@ module.exports = (pool) => {
    * @desc    Deleta uma reserva
    * @access  Private
    */
-  router.delete('/:id', async (req, res) => {
+  router.delete('/:id', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
 
@@ -2572,7 +2572,7 @@ module.exports = (pool) => {
    * @desc    Faz check-in do dono da lista de convidados (aceita ID da guest list)
    * @access  Private (Admin)
    */
-  router.post('/:id/checkin-owner', async (req, res) => {
+  router.post('/:id/checkin-owner', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const { owner_name } = req.body;
@@ -2618,6 +2618,29 @@ module.exports = (pool) => {
         guestListId = guestListFromReservationResult.rows[0].id;
       }
 
+      const ownerEstablishmentId =
+        (guestList && (guestList.establishment_id || guestList.reservation_id))
+          ? (guestList.establishment_id || null)
+          : null;
+      let scopedEstablishmentId = ownerEstablishmentId;
+      if (scopedEstablishmentId == null) {
+        const scopeRow = await pool.query(
+          `SELECT COALESCE(rr.establishment_id, lr.establishment_id) AS establishment_id
+             FROM guest_lists gl
+             LEFT JOIN restaurant_reservations rr
+               ON gl.reservation_id = rr.id AND gl.reservation_type = 'restaurant'
+             LEFT JOIN large_reservations lr
+               ON gl.reservation_id = lr.id AND gl.reservation_type = 'large'
+            WHERE gl.id = $1
+            LIMIT 1`,
+          [guestListId],
+        );
+        scopedEstablishmentId = scopeRow.rows[0] && scopeRow.rows[0].establishment_id;
+      }
+      if (!denyIfCannotReadEstablishment(req, res, scopedEstablishmentId)) {
+        return;
+      }
+
       // Atualizar check-in do dono na guest list
       await pool.query(
         `UPDATE guest_lists SET owner_checked_in = 1, owner_checkin_time = CURRENT_TIMESTAMP WHERE id = $1`,
@@ -2651,7 +2674,7 @@ module.exports = (pool) => {
    * @desc    Faz check-in da reserva
    * @access  Private (Admin)
    */
-  router.post('/:id/checkin', async (req, res) => {
+  router.post('/:id/checkin', requireStaffUser, async (req, res) => {
     const reservationId = parseInt(String(req.params.id).trim(), 10);
     if (isNaN(reservationId) || reservationId < 1) {
       return res.status(400).json({ success: false, error: 'ID da reserva inválido' });
@@ -2692,6 +2715,10 @@ module.exports = (pool) => {
           success: false,
           error: 'Reserva não encontrada'
         });
+      }
+
+      if (!denyIfCannotReadEstablishment(req, res, reservation.establishment_id)) {
+        return;
       }
 
       const alreadyCheckedIn = reservation.checked_in === 1 || reservation.checked_in === true || reservation.checked_in === '1';
@@ -2748,7 +2775,7 @@ module.exports = (pool) => {
    * @desc    Faz check-out da reserva (mesmo fluxo das listas: check-in + check-out com horários)
    * @access  Private (Admin)
    */
-  router.post('/:id/checkout', async (req, res) => {
+  router.post('/:id/checkout', requireStaffUser, async (req, res) => {
     const reservationId = parseInt(String(req.params.id).trim(), 10);
     if (isNaN(reservationId) || reservationId < 1) {
       return res.status(400).json({ success: false, error: 'ID da reserva inválido' });
@@ -2793,6 +2820,10 @@ module.exports = (pool) => {
 
       if (!reservation) {
         return res.status(404).json({ success: false, error: 'Reserva não encontrada' });
+      }
+
+      if (!denyIfCannotReadEstablishment(req, res, reservation.establishment_id)) {
+        return;
       }
 
       const isCheckedIn = reservation.checked_in === 1 || reservation.checked_in === true || reservation.checked_in === '1';
@@ -2885,21 +2916,19 @@ module.exports = (pool) => {
    * @desc    Busca a lista de convidados de uma reserva
    * @access  Private
    */
-  router.get('/:id/guest-list', async (req, res) => {
+  router.get('/:id/guest-list', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
 
-      // SaaS multi-tenant: usuário escopado não lê a lista de reserva de outra casa.
-      // INERTE até SAAS_MODE=on (guard evita a query extra fora do enforce).
-      if (isSaasEnforced()) {
-        const estRow = await pool.query(
-          'SELECT establishment_id FROM restaurant_reservations WHERE id = $1',
-          [id],
-        );
-        const estId = estRow.rows[0] ? estRow.rows[0].establishment_id : null;
-        if (estId != null && !canReadEstablishment(req, estId)) {
-          return res.status(404).json({ success: false, error: 'Esta reserva não possui lista de convidados' });
-        }
+      const estRow = await pool.query(
+        'SELECT establishment_id FROM restaurant_reservations WHERE id = $1',
+        [id],
+      );
+      if (!estRow.rows[0]) {
+        return res.status(404).json({ success: false, error: 'Esta reserva não possui lista de convidados' });
+      }
+      if (!canReadEstablishment(req, estRow.rows[0].establishment_id)) {
+        return res.status(404).json({ success: false, error: 'Esta reserva não possui lista de convidados' });
       }
 
       // Buscar a guest list da reserva
@@ -2958,7 +2987,7 @@ module.exports = (pool) => {
    * @desc    Vincula uma reserva a um evento
    * @access  Private
    */
-  router.put('/:id/link-event', async (req, res) => {
+  router.put('/:id/link-event', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const { evento_id } = req.body;
@@ -3045,7 +3074,7 @@ module.exports = (pool) => {
    * @desc    Vincula uma reserva a um evento e copia os convidados da guest_list para uma lista do evento
    * @access  Private
    */
-  router.post('/:id/link-to-event', async (req, res) => {
+  router.post('/:id/link-to-event', requireStaffUser, async (req, res) => {
     try {
       const { id } = req.params;
       const { evento_id } = req.body;
