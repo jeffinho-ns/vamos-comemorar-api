@@ -809,12 +809,72 @@ test('isolamento multi-tenant de midia no Postgres descartavel', async (t) => {
     assert.equal(placeBeforeMigration.status, 201);
     await prepareMediaSchema(pool);
 
+    await pool.query(`
+      INSERT INTO establishments (id, organization_id, name, legacy_place_id, legacy_bar_id) VALUES
+        (203, 2, 'Casa B Bar 10', 31, 10),
+        (204, 2, 'Casa B Place 15', 15, 21);
+      INSERT INTO places (id, slug, name, logo, organization_id) VALUES
+        (31, 'casa-b-bar-10', 'Casa B Bar 10', 'places/b10-logo.webp', 2),
+        (15, 'casa-b-place-15', 'Casa B Place 15', 'places/b15-logo.webp', 2);
+      INSERT INTO bars (id, name, logourl) VALUES
+        (10, 'Casa B Bar 10', 'cardapio/b10.webp'),
+        (21, 'Casa B Place 15', 'cardapio/b21.webp');
+      INSERT INTO menu_categories (id, name, barid) VALUES (4, 'Cat B10', 10);
+      INSERT INTO menu_items (barid, imageurl, organization_id, name, visible, categoryid) VALUES
+        (10, 'cardapio/orgb-bar10-item.webp', 2, 'Item B10', TRUE, 4);
+      INSERT INTO cardapio_images (filename, original_name, file_size, mime_type, url, organization_id, bar_id)
+        VALUES ('cardapio/orgb-bar10-item.webp', 'orgb-bar10-item.webp', 10, 'image/webp', '/public/images/cardapio/orgb-bar10-item.webp', 2, 10);
+      INSERT INTO executive_events (establishment_id, logo_url) VALUES (10, 'cardapio/orgb-bar10-item.webp');
+      INSERT INTO eventos (id_place, organization_id, imagem_do_evento) VALUES (15, 2, 'events/b15.webp');
+    `);
+
+    const collideBarGet = await request(server, { path: '/api/bars/10', token: tokenEditor });
+    assert.equal(collideBarGet.status, 404);
+    const collideBarPut = await request(server, {
+      method: 'PUT',
+      path: '/api/bars/10',
+      token: tokenEditor,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Hack Bar 10' }),
+    });
+    assert.equal(collideBarPut.status, 404);
+    const collideBarDelete = await request(server, { method: 'DELETE', path: '/api/bars/10', token: tokenEditor });
+    assert.equal(collideBarDelete.status, 404);
+    const collidePlaceGet = await request(server, { path: '/api/places/15', token: tokenEditor });
+    assert.equal(collidePlaceGet.status, 404);
+    const collidePlacePut = await request(server, {
+      method: 'PUT',
+      path: '/api/places/15',
+      token: tokenEditor,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ slug: 'casa-b-place-15', name: 'Hack Place 15' }),
+    });
+    assert.equal(collidePlacePut.status, 404);
+    const collideOwnBar = await request(server, { path: '/api/bars/15', token: tokenEditor });
+    assert.equal(collideOwnBar.status, 200);
+    const collideOwnPlace = await request(server, { path: '/api/places/10', token: tokenEditor });
+    assert.equal(collideOwnPlace.status, 200);
+    const galleryCollide = await request(server, { path: '/api/cardapio/gallery/images?limit=50', token: tokenEditor });
+    assert.equal(galleryCollide.status, 200);
+    const galleryCollideFiles = (JSON.parse(galleryCollide.body).images || JSON.parse(galleryCollide.body).data || [])
+      .map((img) => String(img.filename || img.url || ''));
+    assert.equal(galleryCollideFiles.some((name) => name.includes('orgb-bar10')), false);
+    const execCollide = await request(server, { path: '/api/executive-events?establishment_id=10', token: tokenEditor });
+    assert.equal(execCollide.status, 403);
+    const eventCollide = await request(server, { path: '/api/events', token: tokenEditor });
+    assert.equal(eventCollide.status, 200);
+    assert.equal(JSON.parse(eventCollide.body).some((row) => Number(row.id_place) === 15), false);
+    const bar10Still = await pool.query('SELECT name FROM bars WHERE id = 10');
+    assert.equal(bar10Still.rows[0].name, 'Casa B Bar 10');
+    const place15Still = await pool.query('SELECT name FROM places WHERE id = 15');
+    assert.equal(place15Still.rows[0].name, 'Casa B Place 15');
+
     const { collectAudit } = require('../../scripts/saas/audit_establishment_media');
     const auditClient = await pool.connect();
     try {
       await auditClient.query('BEGIN READ ONLY');
       const audit = await collectAudit(auditClient);
-      assert.equal(audit.houses, 3);
+      assert.equal(audit.houses, 5);
       assert.ok(audit.sources.places);
       assert.ok(audit.sources.establishments);
       assert.ok(audit.sources.cardapio_images);

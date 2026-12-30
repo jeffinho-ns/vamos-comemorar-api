@@ -1,7 +1,7 @@
 const express = require('express');
 const auth = require('../middleware/auth'); // Renomeei para 'auth' para clareza
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
-const { actorCanAccessOperationalId, actorCanAccessGuest } = require('../services/establishmentMediaLegacyGuard');
+const { actorCanAccessPlaceId, actorCanAccessGuest } = require('../services/establishmentMediaLegacyGuard');
 
 module.exports = (pool) => {
     const router = express.Router();
@@ -167,7 +167,7 @@ module.exports = (pool) => {
                 ) {
                     return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
                 }
-                if (!(await actorCanAccessOperationalId(pool, req, event.id_place))) {
+                if (!(await actorCanAccessPlaceId(pool, req, event.id_place))) {
                     return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
                 }
             }

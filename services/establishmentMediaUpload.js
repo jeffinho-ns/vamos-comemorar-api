@@ -4,6 +4,7 @@ const {
   resolveActorBarIds,
   actorCanAccessOperationalId,
 } = require('./establishmentMediaLegacyGuard');
+const { resolveActorScope, loadActorHouses } = require('../tenancy/orgIsolation');
 const {
   normalizeSharedMediaFolder,
   establishmentIdFromMediaFolder,
@@ -47,16 +48,14 @@ async function resolveLegacyUploadTarget(pool, req) {
 
   if (entityId) {
     try {
-      const mapped = await pool.query(
-        `SELECT organization_id, legacy_bar_id
-           FROM meu_backup_db.establishments
-          WHERE legacy_place_id = $1 OR legacy_bar_id = $1 OR id = $1
-          LIMIT 2`,
-        [entityId]
+      const houses = await loadActorHouses(pool, await resolveActorScope(pool, req.user));
+      const matches = (houses || []).filter((house) =>
+        [house.id, house.legacy_place_id, house.legacy_bar_id].map(Number).includes(entityId),
       );
-      if (mapped.rows.length === 1) {
-        organizationId = organizationId || mapped.rows[0].organization_id || null;
-        barId = mapped.rows[0].legacy_bar_id != null ? Number(mapped.rows[0].legacy_bar_id) : entityId;
+      if (matches.length === 1) {
+        organizationId = organizationId || matches[0].organization_id || null;
+        const mappedBar = Number(matches[0].legacy_bar_id);
+        barId = Number.isFinite(mappedBar) && mappedBar > 0 ? mappedBar : entityId;
       }
     } catch (_) {
       /* schema incompleto */

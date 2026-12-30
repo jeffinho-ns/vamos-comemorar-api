@@ -5,7 +5,7 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
-const { actorCanAccessOperationalId, actorCanWriteLegacyMedia, resolveActorBarIds } = require('../services/establishmentMediaLegacyGuard');
+const { actorCanAccessBarId, actorCanWriteLegacyMedia, resolveActorBarIds } = require('../services/establishmentMediaLegacyGuard');
 
 // Função helper para gerar slug a partir de string
 function generateSlug(text) {
@@ -33,7 +33,7 @@ module.exports = (pool) => {
       res.status(403).json({ error: 'Token é necessário' });
       return false;
     }
-    if (!(await actorCanAccessOperationalId(pool, req, barId))) {
+    if (!(await actorCanAccessBarId(pool, req, barId))) {
       res.status(403).json({ error: 'Acesso negado ao estabelecimento.' });
       return false;
     }
@@ -440,7 +440,7 @@ module.exports = (pool) => {
       if (Array.isArray(scopedBarIds) && !scopedBarIds.length) {
         return res.json([]);
       }
-      if (establishment_id && !(await actorCanAccessOperationalId(pool, req, establishment_id))) {
+      if (establishment_id && !(await actorCanAccessBarId(pool, req, establishment_id))) {
         return res.status(403).json({ error: 'Acesso negado ao estabelecimento.' });
       }
       

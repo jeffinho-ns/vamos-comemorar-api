@@ -2,7 +2,7 @@
 
 const auth = require('../middleware/auth');
 const tenantMiddleware = require('../tenancy/tenantMiddleware');
-const { resolveActorScope } = require('../tenancy/orgIsolation');
+const { resolveActorScope, resolveAccessibleBarIds, canAccessBarId, canAccessPlaceId, loadActorHouses } = require('../tenancy/orgIsolation');
 const { positiveId } = require('./establishmentMediaCatalog');
 
 function requireLegacyMediaAuth(req, res, next) {
@@ -22,27 +22,8 @@ function requireLegacyMediaUser(req, res, next) {
 async function resolveActorBarIds(pool, user) {
   const actor = await resolveActorScope(pool, user);
   if (actor.isSuperAdmin) return { actor, barIds: null, organizationIds: actor.organizationIds || [] };
-  const seed = (actor.establishmentIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0);
-  if (!seed.length) return { actor, barIds: [], organizationIds: actor.organizationIds || [] };
-  const ids = new Set(seed);
-  try {
-    const { rows } = await pool.query(
-      `SELECT DISTINCT legacy_bar_id AS id
-         FROM meu_backup_db.establishments
-        WHERE legacy_bar_id IS NOT NULL
-          AND (legacy_bar_id = ANY($1::int[])
-            OR legacy_place_id = ANY($1::int[])
-            OR id = ANY($1::int[]))`,
-      [seed]
-    );
-    for (const row of rows) {
-      const barId = Number(row.id);
-      if (Number.isFinite(barId) && barId > 0) ids.add(barId);
-    }
-  } catch (_) {
-    /* schema incompleto: usa os IDs já presentes no escopo */
-  }
-  return { actor, barIds: [...ids], organizationIds: actor.organizationIds || [] };
+  const barIds = await resolveAccessibleBarIds(pool, actor);
+  return { actor, barIds: Array.isArray(barIds) ? barIds : [], organizationIds: actor.organizationIds || [] };
 }
 
 async function actorCanAccessGuest(pool, req, guestId) {
@@ -70,10 +51,29 @@ async function actorCanAccessGuest(pool, req, guestId) {
     ) {
       return false;
     }
-    return actorCanAccessOperationalId(pool, req, rows[0].id_place);
+    return actorCanAccessPlaceId(pool, req, rows[0].id_place);
   } catch (_) {
     return false;
   }
+}
+
+async function actorScopeFromRequest(pool, req) {
+  if (req.actorScope) return req.actorScope;
+  const actor = await resolveActorScope(pool, req.user);
+  req.actorScope = actor;
+  return actor;
+}
+
+async function actorCanAccessBarId(pool, req, barId) {
+  if (!req.user) return false;
+  if (req.user.is_super_admin === true || req.tenant?.isAdmin === true) return true;
+  return canAccessBarId(pool, await actorScopeFromRequest(pool, req), barId);
+}
+
+async function actorCanAccessPlaceId(pool, req, placeId) {
+  if (!req.user) return false;
+  if (req.user.is_super_admin === true || req.tenant?.isAdmin === true) return true;
+  return canAccessPlaceId(pool, await actorScopeFromRequest(pool, req), placeId);
 }
 
 async function actorCanAccessOperationalId(pool, req, operationalId) {
@@ -81,25 +81,23 @@ async function actorCanAccessOperationalId(pool, req, operationalId) {
   if (req.user.is_super_admin === true || req.tenant?.isAdmin === true) return true;
   const id = positiveId(operationalId);
   if (!id) return false;
-  const scopeIds = new Set((req.tenant?.establishmentIds || []).map(Number));
-  if (scopeIds.has(id)) return true;
   try {
-    const { rows } = await pool.query(
-      `SELECT id, organization_id, legacy_place_id, legacy_bar_id
-         FROM meu_backup_db.establishments
-        WHERE legacy_place_id = $1 OR legacy_bar_id = $1 OR id = $1
-        LIMIT 2`,
-      [id]
+    const actor = await actorScopeFromRequest(pool, req);
+    const houses = await loadActorHouses(pool, actor);
+    const actorMatch = (houses || []).some((house) =>
+      [house.id, house.legacy_place_id, house.legacy_bar_id]
+        .map(Number)
+        .some((alias) => Number.isFinite(alias) && alias > 0 && alias === id),
     );
-    if (rows.length !== 1) return false;
-    const house = rows[0];
-    if (req.tenant && Array.isArray(req.tenant.organizationIds) && req.tenant.organizationIds.length &&
-        !req.tenant.organizationIds.map(Number).includes(Number(house.organization_id))) {
-      return false;
-    }
-    return [house.id, house.legacy_place_id, house.legacy_bar_id]
-      .map(Number)
-      .some((alias) => Number.isFinite(alias) && alias > 0 && scopeIds.has(alias));
+    if (!actorMatch) return false;
+    const orgIds = (actor.organizationIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    const { rows } = await pool.query(
+      `SELECT organization_id
+         FROM meu_backup_db.establishments
+        WHERE id = $1 OR legacy_place_id = $1 OR legacy_bar_id = $1`,
+      [id],
+    );
+    return !rows.some((row) => !orgIds.includes(Number(row.organization_id)));
   } catch (_) {
     return false;
   }
@@ -205,6 +203,8 @@ module.exports = {
   requireLegacyMediaWrite,
   resolveActorBarIds,
   actorCanAccessOperationalId,
+  actorCanAccessBarId,
+  actorCanAccessPlaceId,
   actorCanAccessGuest,
   actorCanWriteLegacyMedia,
   actorCanCreateHouse,

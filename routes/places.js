@@ -16,7 +16,7 @@ const {
 } = require('../tenancy/establishmentListIsolation');
 const {
   resolveActorScope,
-  canAccessOperationalEstablishment,
+  canAccessPlaceId,
 } = require('../tenancy/orgIsolation');
 const { actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
 const { resolvePlaceMedia } = require('../services/placesMediaPayload');
@@ -155,7 +155,7 @@ router.patch('/:id', authenticateToken, tenantMiddleware(), async (req, res) => 
     }
 
     const actor = await resolveActorScope(pool, req.user);
-    if (!canAccessOperationalEstablishment(actor, placeId)) {
+    if (!(await canAccessPlaceId(pool, actor, placeId))) {
         return res.status(404).json({ error: 'Lugar não encontrado' });
     }
 
@@ -224,7 +224,7 @@ async (req, res) => {
     }
 
     const actor = await resolveActorScope(pool, req.user);
-    if (!canAccessOperationalEstablishment(actor, placeId)) {
+    if (!(await canAccessPlaceId(pool, actor, placeId))) {
       return res.status(404).json({ error: 'Lugar não encontrado' });
     }
 
@@ -463,7 +463,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
           });
         }
         const actor = await resolveActorScope(pool, scopedUser);
-        if (!canAccessOperationalEstablishment(actor, id)) {
+        if (!(await canAccessPlaceId(pool, actor, id))) {
           return res.status(404).json({ error: 'Lugar não encontrado' });
         }
       }
@@ -526,7 +526,7 @@ router.delete('/:id', authenticateToken, tenantMiddleware(), async (req, res) =>
     }
 
     const actor = await resolveActorScope(pool, req.user);
-    if (!canAccessOperationalEstablishment(actor, id)) {
+    if (!(await canAccessPlaceId(pool, actor, id))) {
       return res.status(404).json({ error: 'Lugar não encontrado' });
     }
 

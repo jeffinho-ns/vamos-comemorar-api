@@ -7,7 +7,7 @@ const tenantMiddleware = require('../tenancy/tenantMiddleware');
 const requireModule = require('../tenancy/requireModule');
 const requirePermission = require('../tenancy/requirePermission');
 const { resolveOrganizationIdForEstablishment } = require('../tenancy/resolveOrganizationId');
-const { actorCanAccessOperationalId, actorCanAccessGuest, actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
+const { actorCanAccessPlaceId, actorCanAccessGuest, actorCanWriteLegacyMedia } = require('../services/establishmentMediaLegacyGuard');
 const { loadListFilterForRequest, sqlEventIsolation } = require('../tenancy/establishmentListIsolation');
 
 // Helper function to calculate distance between two lat/lon points in km
@@ -203,7 +203,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
                 await client.query('ROLLBACK');
                 return res.status(400).json({ message: 'id_place é obrigatório.' });
             }
-            if (!(await actorCanAccessOperationalId(pool, req, id_place))) {
+            if (!(await actorCanAccessPlaceId(pool, req, id_place))) {
                 await client.query('ROLLBACK');
                 return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
             }
@@ -333,7 +333,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
             return false;
         }
         if (event.id_place == null) return false;
-        return actorCanAccessOperationalId(pool, req, event.id_place);
+        return actorCanAccessPlaceId(pool, req, event.id_place);
     }
 
     // ---- ROTA GET (ID ÚNICO) ----
@@ -369,7 +369,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
                 return res.status(403).json({ message: 'Acesso somente leitura.' });
             }
             const currentPlace = eventosAtuaisResult.rows[0].id_place;
-            if (!(await actorCanAccessOperationalId(pool, req, currentPlace))) {
+            if (!(await actorCanAccessPlaceId(pool, req, currentPlace))) {
                 return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
             }
             
@@ -385,7 +385,7 @@ module.exports = (pool, checkAndAwardBrindes) => {
             const eventoAntigo = eventosAtuaisResult.rows[0];
             const imagemDoEventoFinal = imagem_do_evento || eventoAntigo.imagem_do_evento;
             const imagemDoComboFinal = imagem_do_combo || eventoAntigo.imagem_do_combo;
-            if (id_place != null && !(await actorCanAccessOperationalId(pool, req, id_place))) {
+            if (id_place != null && !(await actorCanAccessPlaceId(pool, req, id_place))) {
                 return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
             }
 
@@ -695,11 +695,11 @@ router.get("/:id/convidados-com-status", auth, async (req, res) => {
     if (eventLookup.rows.length === 0) {
       return res.status(404).json({ message: 'Evento não encontrado' });
     }
-    const { actorCanAccessOperationalId } = require('../services/establishmentMediaLegacyGuard');
+    const { actorCanAccessPlaceId } = require('../services/establishmentMediaLegacyGuard');
     const event = eventLookup.rows[0];
     const allowed = req.user?.is_super_admin === true || req.tenant?.isAdmin === true
       ? true
-      : (event.id_place != null && await actorCanAccessOperationalId(pool, req, event.id_place));
+      : (event.id_place != null && await actorCanAccessPlaceId(pool, req, event.id_place));
     if (!allowed) {
       return res.status(403).json({ message: 'Acesso negado ao estabelecimento.' });
     }

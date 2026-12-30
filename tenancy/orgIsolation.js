@@ -78,64 +78,82 @@ function canAccessOperationalEstablishment(actorScope, establishmentId) {
   return (actorScope.establishmentIds || []).includes(id);
 }
 
+function uniquePositiveIds(values) {
+  return [...new Set((values || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+}
+
+function resolvedBarIdForHouse(row) {
+  const barId = Number(row && row.legacy_bar_id);
+  if (Number.isFinite(barId) && barId > 0) return barId;
+  try {
+    const {
+      resolveCardapioBarIdForEstablishmentRow,
+      previewMergedRules,
+    } = require('../services/establishmentRules');
+    const placeId = Number(row && row.legacy_place_id);
+    const rules = previewMergedRules(row.config || {}, row.name, placeId || barId);
+    const resolved = Number(resolveCardapioBarIdForEstablishmentRow(row, rules));
+    if (Number.isFinite(resolved) && resolved > 0) return resolved;
+  } catch (_) {
+    /* ignore */
+  }
+  return null;
+}
+
 /**
- * IDs de `bars` acessíveis ao ator (inclui legacy_bar_id da org e
- * mapeamento place→bar). null = Super Admin (sem filtro).
+ * Casas da org do ator cujos aliases (canônico/place/bar) batem com o escopo.
+ * Place 10 e bar 10 são namespaces diferentes.
+ */
+async function loadActorHouses(pool, actorScope) {
+  if (!actorScope || actorScope.isSuperAdmin) return null;
+  const seedIds = uniquePositiveIds(actorScope.establishmentIds);
+  if (!seedIds.length) return [];
+  const orgIds = uniquePositiveIds(actorScope.organizationIds);
+  const params = [seedIds];
+  let orgFilter = '';
+  if (orgIds.length > 0) {
+    params.push(orgIds);
+    orgFilter = ' AND organization_id = ANY($2::int[])';
+  }
+  const { rows } = await pool.query(
+    `SELECT id, organization_id, legacy_bar_id, legacy_place_id, name, config
+       FROM meu_backup_db.establishments
+      WHERE (id = ANY($1::int[])
+          OR legacy_place_id = ANY($1::int[])
+          OR legacy_bar_id = ANY($1::int[]))
+        ${orgFilter}`,
+    params,
+  );
+  return rows;
+}
+
+/**
+ * IDs de `bars` acessíveis ao ator. Não inclui place id.
+ * null = Super Admin (sem filtro).
  */
 async function resolveAccessibleBarIds(pool, actorScope) {
   if (!actorScope || actorScope.isSuperAdmin) return null;
-
-  const ids = new Set(
-    (actorScope.establishmentIds || [])
-      .map(Number)
-      .filter((n) => Number.isFinite(n) && n > 0),
-  );
-  const orgIds = (actorScope.organizationIds || [])
-    .map(Number)
-    .filter((n) => Number.isFinite(n) && n > 0);
-
-  const seedIds = [...ids];
-  if (!seedIds.length) return [];
-
   try {
-    const params = [seedIds];
-    let orgFilter = '';
-    if (orgIds.length > 0) {
-      params.push(orgIds);
-      orgFilter = ' AND organization_id = ANY($2::int[])';
+    const houses = await loadActorHouses(pool, actorScope);
+    const ids = new Set();
+    for (const row of houses || []) {
+      const barId = resolvedBarIdForHouse(row);
+      if (barId) ids.add(barId);
     }
-    const { rows } = await pool.query(
-      `SELECT id, legacy_bar_id, legacy_place_id, name, config
-         FROM meu_backup_db.establishments
-        WHERE (id = ANY($1::int[])
-            OR legacy_place_id = ANY($1::int[])
-            OR legacy_bar_id = ANY($1::int[]))
-          ${orgFilter}`,
-      params,
-    );
-    for (const row of rows) {
-      const barId = Number(row.legacy_bar_id);
-      const placeId = Number(row.legacy_place_id);
-      if (Number.isFinite(barId) && barId > 0) ids.add(barId);
-      if (Number.isFinite(placeId) && placeId > 0) ids.add(placeId);
-      // Place ≠ bar: se legacy_bar_id estiver null, usa regras/perfil (Sitio → 15).
-      try {
-        const {
-          resolveCardapioBarIdForEstablishmentRow,
-          previewMergedRules,
-        } = require('../services/establishmentRules');
-        const rules = previewMergedRules(row.config || {}, row.name, placeId || barId);
-        const resolved = resolveCardapioBarIdForEstablishmentRow(row, rules);
-        if (Number.isFinite(resolved) && resolved > 0) ids.add(resolved);
-      } catch (_) {
-        /* ignore */
-      }
-    }
+    return [...ids];
   } catch (_) {
-    /* schema incompleto */
+    return [];
   }
+}
 
-  return [...ids];
+async function resolveAccessiblePlaceIds(pool, actorScope) {
+  if (!actorScope || actorScope.isSuperAdmin) return null;
+  try {
+    const houses = await loadActorHouses(pool, actorScope);
+    return uniquePositiveIds((houses || []).map((row) => row.legacy_place_id));
+  } catch (_) {
+    return [];
+  }
 }
 
 async function canAccessBarId(pool, actorScope, barId) {
@@ -143,8 +161,16 @@ async function canAccessBarId(pool, actorScope, barId) {
   if (actorScope.isSuperAdmin) return true;
   const id = Number(barId);
   if (!Number.isFinite(id) || id <= 0) return false;
-  if ((actorScope.establishmentIds || []).includes(id)) return true;
   const accessible = await resolveAccessibleBarIds(pool, actorScope);
+  return Array.isArray(accessible) && accessible.includes(id);
+}
+
+async function canAccessPlaceId(pool, actorScope, placeId) {
+  if (!actorScope) return false;
+  if (actorScope.isSuperAdmin) return true;
+  const id = Number(placeId);
+  if (!Number.isFinite(id) || id <= 0) return false;
+  const accessible = await resolveAccessiblePlaceIds(pool, actorScope);
   return Array.isArray(accessible) && accessible.includes(id);
 }
 
@@ -221,7 +247,10 @@ module.exports = {
   filterScopeByActiveOrganization,
   canAccessOperationalEstablishment,
   resolveAccessibleBarIds,
+  resolveAccessiblePlaceIds,
   canAccessBarId,
+  canAccessPlaceId,
+  loadActorHouses,
   requireScopedEstablishment,
   sqlEstablishmentInScope,
   sqlBarIdsInScope,
