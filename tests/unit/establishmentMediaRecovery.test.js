@@ -76,11 +76,36 @@ test('cardapio_images with bar_id can be ready',()=>{
 test('dry-run treats missing media_assets as empty', async () => {
   const client = {
     query: async (sql) => {
-      if (sql === 'SAVEPOINT media_optional' || sql === 'ROLLBACK TO SAVEPOINT media_optional' || sql === 'RELEASE SAVEPOINT media_optional') return { rows: [] };
+      if (String(sql).includes('SAVEPOINT')) return { rows: [] };
       const err = new Error('missing'); err.code = '42P01'; throw err;
     }
   };
   assert.deepEqual(await loadExistingAssets(client), []);
+});
+test('logically deleted catalog rows are not recovered', () => {
+  const r = plan(
+    houses,
+    [ref(15)],
+    new Set([object]),
+    [{ establishment_id: 101, storage_path: object, deleted_at: '2026-01-01' }],
+    bucket,
+    origin
+  );
+  assert.equal(r.ready.length, 0);
+  assert.equal(r.pending[0].reason, 'logically_deleted');
+});
+test('recovery refuses missing staging lock', () => {
+  const { requireRecoveryEnv } = require('../../services/establishmentMediaRecovery');
+  assert.throws(() => requireRecoveryEnv({}), /staging configuration required/);
+  assert.throws(
+    () => requireRecoveryEnv({
+      MEDIA_STAGING_DATABASE_URL: 'postgresql://local',
+      MEDIA_STAGING_DATABASE_NAME: 'staging',
+      MEDIA_STAGING_BUCKET: 'bucket',
+      MEDIA_RECOVERY_ENV: 'production',
+    }),
+    /staging configuration required/
+  );
 });
 test('audit env is required', () => {
   assert.throws(() => requireAuditEnv({}), /auditoria ausente/);
@@ -109,15 +134,17 @@ test('shared upload folders reject private prefixes',()=>{
 test('audit collect works without media_assets and counts places', async () => {
   const client = {
     query: async (sql, params) => {
-      if (String(sql).includes('to_regclass')) {
+      const text = String(sql);
+      if (text.includes('SAVEPOINT')) return { rows: [] };
+      if (text.includes('to_regclass')) {
         const name = String(params && params[0] || '');
         if (name.includes('media_assets')) return { rows: [{ oid: null }] };
         return { rows: [{ oid: 't' }] };
       }
-      if (String(sql).includes('FROM establishments') && String(sql).includes('legacy_bar_id')) {
-        return { rows: [{ id: 101, organization_id: 1, name: 'Casa A', legacy_bar_id: 15, legacy_place_id: 10 }] };
+      if (text.includes('FROM establishments') && text.includes('legacy_bar_id')) {
+        return { rows: [{ id: 101, organization_id: 1, name: 'Casa A', organization_name: 'Org A', legacy_bar_id: 15, legacy_place_id: 10 }] };
       }
-      return { rows: [{ establishments: 1, with_logo: 0, places: 1, photos: 0, refs: 0, bars: 0, events: 0 }] };
+      return { rows: [] };
     },
   };
   const report = await collectAudit(client);
@@ -127,4 +154,5 @@ test('audit collect works without media_assets and counts places', async () => {
   assert.ok(report.sources.places);
   assert.ok(report.sources.cardapio_images);
   assert.ok(report.sources.establishments);
+  assert.equal(report.referencesByHouse[0].references, 0);
 });

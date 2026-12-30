@@ -55,7 +55,9 @@ test('flag off returns 404 on /api/media', async () => {
 
 test('flag on requires bearer token', async () => {
   const previous = process.env.ESTABLISHMENT_MEDIA_ENABLED;
+  const previousAllow = process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
   process.env.ESTABLISHMENT_MEDIA_ENABLED = 'true';
+  delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
   const app = express();
   app.set('pool', { query: async () => ({ rows: [] }) });
   app.use('/api/media', require('../../routes/establishmentMedia')({ query: async () => ({ rows: [] }) }));
@@ -66,6 +68,8 @@ test('flag on requires bearer token', async () => {
   } finally {
     server.close();
     process.env.ESTABLISHMENT_MEDIA_ENABLED = previous;
+    if (previousAllow === undefined) delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+    else process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = previousAllow;
   }
 });
 

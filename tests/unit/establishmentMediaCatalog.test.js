@@ -3,7 +3,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { positiveId, resolveMediaEstablishment, listMediaAssets, scopeIncludesHouse } =
   require('../../services/establishmentMediaCatalog');
-const { safeOriginalFilename } = require('../../services/establishmentMediaFlags');
+const {
+  safeOriginalFilename,
+  isEstablishmentMediaEnabledFor,
+  parseEstablishmentMediaAllowlist,
+} = require('../../services/establishmentMediaFlags');
 const { isSafePublicImagePath, normalizePublicImagePath } = require('../../services/publicImagePath');
 
 const req = { user: { id: 7 }, tenant: {
@@ -59,6 +63,48 @@ test('public image path rejects traversal and keeps legitimate prefixes', () => 
   }
   for (const good of ['cardapio/items/a.webp', 'events/capa.webp', 'cardapio-agilizaiapp/x.webp', 'media/establishments/1/a.webp', 'places/p.webp', 'users/profile/u.webp']) {
     assert.equal(normalizePublicImagePath(good), good);
+  }
+});
+test('allowlist stays inert while the global flag is off', () => {
+  const previousFlag = process.env.ESTABLISHMENT_MEDIA_ENABLED;
+  const previousAllow = process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+  process.env.ESTABLISHMENT_MEDIA_ENABLED = 'false';
+  process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = '100';
+  try {
+    assert.equal(isEstablishmentMediaEnabledFor(100), false);
+  } finally {
+    process.env.ESTABLISHMENT_MEDIA_ENABLED = previousFlag;
+    if (previousAllow === undefined) delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+    else process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = previousAllow;
+  }
+});
+test('empty allowlist enables nobody when the flag is on', () => {
+  const previousFlag = process.env.ESTABLISHMENT_MEDIA_ENABLED;
+  const previousAllow = process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+  process.env.ESTABLISHMENT_MEDIA_ENABLED = 'true';
+  delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+  try {
+    assert.equal(parseEstablishmentMediaAllowlist('').size, 0);
+    assert.equal(isEstablishmentMediaEnabledFor(7), false);
+    assert.equal(isEstablishmentMediaEnabledFor(100), false);
+  } finally {
+    process.env.ESTABLISHMENT_MEDIA_ENABLED = previousFlag;
+    if (previousAllow === undefined) delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+    else process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = previousAllow;
+  }
+});
+test('allowlist can restrict the catalog to one canonical establishment', () => {
+  const previousFlag = process.env.ESTABLISHMENT_MEDIA_ENABLED;
+  const previousAllow = process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+  process.env.ESTABLISHMENT_MEDIA_ENABLED = 'true';
+  process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = '100';
+  try {
+    assert.equal(isEstablishmentMediaEnabledFor(100), true);
+    assert.equal(isEstablishmentMediaEnabledFor(7), false);
+  } finally {
+    process.env.ESTABLISHMENT_MEDIA_ENABLED = previousFlag;
+    if (previousAllow === undefined) delete process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS;
+    else process.env.ESTABLISHMENT_MEDIA_ESTABLISHMENT_IDS = previousAllow;
   }
 });
 test('list scopes SQL and bounds pagination', async () => {

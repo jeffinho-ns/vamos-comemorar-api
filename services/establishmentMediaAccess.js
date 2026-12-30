@@ -7,7 +7,7 @@ const {
   houseScopeIds,
   scopeIncludesHouse,
 } = require('./establishmentMediaCatalog');
-const { parseMediaModule } = require('./establishmentMediaFlags');
+const { parseMediaModule, isEstablishmentMediaEnabledFor } = require('./establishmentMediaFlags');
 
 function permissionKey(moduleKey, write) {
   return moduleKey + (write ? ':update' : ':read');
@@ -88,6 +88,7 @@ async function authorizeMediaHouse(pool, req, rawId, { write = false, moduleKey 
   if (!moduleName) return { status: 400 };
   const house = await resolveMediaEstablishment(pool, req, rawId);
   if (!house) return { status: 404 };
+  if (!isEstablishmentMediaEnabledFor(house.id)) return { status: 404 };
   if (req.user.is_super_admin === true) return { status: 200, house, moduleKey: moduleName };
 
   const entitlements = await applySelfServiceEnforcement(pool, await resolveEntitlements(pool, req.user));
@@ -142,14 +143,15 @@ async function listAuthorizedMediaEstablishments(pool, req, moduleKey) {
     [isSuper, req.tenant?.primaryOrganizationId || null]
   );
   const houses = result.rows;
+  const allowedHouses = houses.filter((row) => isEstablishmentMediaEnabledFor(row.id));
   if (isSuper) {
-    return { status: 200, establishments: houses.map((row) => ({ id: row.id, name: row.name })) };
+    return { status: 200, establishments: allowedHouses.map((row) => ({ id: row.id, name: row.name })) };
   }
 
   const entitlements = await applySelfServiceEnforcement(pool, await resolveEntitlements(pool, req.user));
   if (!hasModule(entitlements, moduleName)) return { status: 200, establishments: [] };
 
-  const scoped = houses.filter((house) =>
+  const scoped = allowedHouses.filter((house) =>
     Number(house.organization_id) === Number(entitlements.organizationId) &&
     scopeIncludesHouse(req.tenant, house)
   );

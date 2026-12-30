@@ -6,6 +6,9 @@
  * Falha se a configuração explícita de auditoria estiver ausente.
  */
 
+const { Pool } = require('pg');
+const { tableExists, collectAuditSummary } = require('../../services/establishmentMediaAudit');
+
 function requireAuditEnv(env = process.env) {
   const db = env.MEDIA_AUDIT_DATABASE_URL;
   const expectedDb = env.MEDIA_AUDIT_DATABASE_NAME;
@@ -15,77 +18,24 @@ function requireAuditEnv(env = process.env) {
   return { db, expectedDb };
 }
 
-async function tableExists(client, name) {
-  const { rows } = await client.query('SELECT to_regclass($1) AS oid', [name]);
-  return Boolean(rows[0] && rows[0].oid);
-}
-
-async function hasTable(client, name) {
-  return (await tableExists(client, name)) || (await tableExists(client, 'meu_backup_db.' + name));
-}
-
 async function collectAudit(client) {
-  const report = {
-    houses: 0,
-    mediaAssetsTable: await hasTable(client, 'media_assets'),
-    sources: {},
+  const detailed = await collectAuditSummary(client);
+  return {
+    houses: detailed.houses,
+    mediaAssetsTable: detailed.mediaAssetsTable,
+    sources: {
+      ...detailed.sources,
+      establishments: { establishments: detailed.houses },
+      media_assets: detailed.mediaAssetsTable ? { present: true } : { assets: 0, missing_table: true },
+      places: { present: true },
+      cardapio_images: { present: true },
+    },
+    establishments: detailed.establishments,
+    referencesByHouse: detailed.referencesByHouse,
   };
-
-  async function count(label, sql) {
-    try {
-      const { rows } = await client.query(sql);
-      report.sources[label] = rows[0];
-    } catch (err) {
-      report.sources[label] = { skipped: err.code === '42P01' || err.code === '42703' ? 'missing_table' : err.message };
-    }
-  }
-
-  if (await hasTable(client, 'establishments')) {
-    const houses = (await client.query(
-      'SELECT id, organization_id, name, legacy_bar_id, legacy_place_id FROM establishments ORDER BY organization_id, id'
-    )).rows;
-    report.houses = houses.length;
-    await count('establishments', `SELECT count(*)::int AS establishments,
-      count(*) FILTER (WHERE nullif(trim(coalesce(to_jsonb(establishments)->>'logo', to_jsonb(establishments)->>'logourl', '')), '') IS NOT NULL)::int AS with_logo
-      FROM establishments`);
-  } else {
-    report.sources.establishments = { skipped: 'missing_table' };
-  }
-
-  if (await hasTable(client, 'places')) {
-    await count('places', `SELECT count(*)::int AS places,
-      count(*) FILTER (WHERE nullif(trim(coalesce(to_jsonb(places)->>'logo', '')), '') IS NOT NULL)::int AS with_logo
-      FROM places`);
-  } else {
-    report.sources.places = { skipped: 'missing_table' };
-  }
-
-  if (await hasTable(client, 'photos')) {
-    await count('photos', `SELECT count(*)::int AS photos FROM photos`);
-  }
-
-  await count('menu_items', `SELECT count(*)::int AS refs FROM menu_items WHERE deleted_at IS NULL AND nullif(trim(imageurl),'') IS NOT NULL`);
-  await count('bars', `SELECT count(*)::int AS bars FROM bars`);
-  await count('eventos', `SELECT count(*)::int AS events FROM eventos`);
-  await count('executive_events', `SELECT count(*)::int AS events FROM executive_events`);
-  if (await hasTable(client, 'cardapio_images')) {
-    await count('cardapio_images', `SELECT count(*)::int AS refs,
-      count(*) FILTER (WHERE (to_jsonb(cardapio_images)->>'organization_id') IS NOT NULL)::int AS with_organization,
-      count(*) FILTER (WHERE (to_jsonb(cardapio_images)->>'bar_id') IS NOT NULL)::int AS with_bar
-      FROM cardapio_images`);
-  } else {
-    report.sources.cardapio_images = { skipped: 'missing_table' };
-  }
-  if (report.mediaAssetsTable) {
-    await count('media_assets', `SELECT count(*)::int AS assets FROM media_assets WHERE deleted_at IS NULL`);
-  } else {
-    report.sources.media_assets = { assets: 0, missing_table: true };
-  }
-  return report;
 }
 
 async function main() {
-  const { Pool } = require('pg');
   const { db, expectedDb } = requireAuditEnv();
   const pool = new Pool({ connectionString: db, max: 1 });
   const client = await pool.connect();
@@ -107,7 +57,9 @@ async function main() {
 }
 
 module.exports = { requireAuditEnv, collectAudit, tableExists };
-if (require.main === module) main().catch((err) => {
-  console.error('Audit failed:', err.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('Audit failed:', err.message);
+    process.exitCode = 1;
+  });
+}
