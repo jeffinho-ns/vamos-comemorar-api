@@ -159,6 +159,25 @@ module.exports = function commercialPortal(pool) {
     } catch (error) { return next(error); }
   });
 
+  router.post('/pricing/preview', limit(30), async (req, res, next) => {
+    if (process.env.COMMERCIAL_PRICING_PREVIEW_ENABLED !== 'true') return res.sendStatus(404);
+    try {
+      const { rows } = await pool.query(`SELECT DISTINCT ON (offer_key) offer_key, version, amount_cents, module_keys
+        FROM meu_backup_db.commercial_offer_versions ORDER BY offer_key, version DESC`);
+      const { MODULE_PRICES, PACKAGES } = require('../commercial/approvedPricingPolicy');
+      const modulePrices = Object.create(null);
+      const packages = Object.create(null);
+      for (const row of rows) {
+        if (Object.hasOwn(MODULE_PRICES, row.offer_key)) modulePrices[row.offer_key] = row.amount_cents;
+        if (Object.hasOwn(PACKAGES, row.offer_key)) packages[row.offer_key] = { amountCents: row.amount_cents, modules: row.module_keys };
+      }
+      if (Object.keys(modulePrices).length !== Object.keys(MODULE_PRICES).length || Object.keys(packages).length !== Object.keys(PACKAGES).length) return res.status(503).json({error:'pricing_unavailable'});
+      try {
+        return res.json(require('../commercial/pricingPreview').previewPricing(req.body || {}, {modulePrices, packages}));
+      } catch (error) { return res.status(400).json({error:'invalid_pricing_selection'}); }
+    } catch (error) { return next(error); }
+  });
+
   router.get('/cep/:postalCode', (req, res) => {
     try {
       const found = journey.lookupCep(req.params.postalCode);
