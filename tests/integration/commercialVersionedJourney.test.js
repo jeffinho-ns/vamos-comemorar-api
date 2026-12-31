@@ -61,6 +61,7 @@ async function applyMigrations(pool) {
     '034_commercial_onboarding.sql', '037_operational_identity.sql',
     '038_commercial_versioned_checkout.sql',
     '039_commercial_superadmin_ops.sql',
+    '040_restore_onboarding_legacy_unique.sql',
   ];
   for (const file of files) {
     const sql = fs.readFileSync(path.join(__dirname, '../../migrations/saas', file), 'utf8');

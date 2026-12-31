@@ -44,7 +44,7 @@ function request(server, { method = 'GET', path: reqPath, token, body }) {
 }
 
 async function applyMigrations(pool) {
-  const files = ['038_commercial_versioned_checkout.sql', '039_commercial_superadmin_ops.sql'];
+  const files = ['038_commercial_versioned_checkout.sql', '039_commercial_superadmin_ops.sql', '040_restore_onboarding_legacy_unique.sql'];
   for (const file of files) {
     const full = path.join(__dirname, '../../migrations/saas', file);
     if (!fs.existsSync(full)) continue;

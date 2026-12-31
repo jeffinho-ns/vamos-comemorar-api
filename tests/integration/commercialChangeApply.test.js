@@ -50,6 +50,7 @@ async function applyMigrations(pool) {
     '032_commercial_checkout_init_point.sql', '033_commercial_provisioning.sql',
     '034_commercial_onboarding.sql', '037_operational_identity.sql',
     '038_commercial_versioned_checkout.sql', '039_commercial_superadmin_ops.sql',
+    '040_restore_onboarding_legacy_unique.sql',
   ];
   for (const file of files) {
     const full = path.join(__dirname, '../../migrations/saas', file);

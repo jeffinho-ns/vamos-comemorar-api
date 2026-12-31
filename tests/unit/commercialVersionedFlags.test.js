@@ -97,3 +97,50 @@ test('checkout versionado no isolado aceita sandbox explícito sem mock e sem pr
     assert.equal(flags.versionedCheckoutEnabled(), false);
   });
 });
+
+test('checkout versionado em produção só liga com flags explícitas e permanece desligado por padrão', () => {
+  const flags = require('../../commercial/versionedJourneyFlags');
+  withEnv({
+    COMMERCIAL_PRICING_PREVIEW_ENABLED: 'true',
+    SAAS_COMMERCIAL_DATABASE_MODE: 'production',
+    SAAS_COMMERCIAL_PRODUCTION_ENABLED: undefined,
+    SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED: 'off',
+    SAAS_COMMERCIAL_MP_SANDBOX_ENABLED: 'off',
+    MERCADO_PAGO_SAAS_ENABLED: 'on',
+    MERCADO_PAGO_SAAS_SANDBOX_ENABLED: 'off',
+    MERCADO_PAGO_SAAS_PRODUCTION_ENABLED: 'on',
+    MERCADO_PAGO_SAAS_LIVE: 'on',
+    SAAS_COMMERCIAL_CHECKOUT_ENABLED: 'on',
+    SAAS_COMMERCIAL_BILLING_ENABLED: 'on',
+  }, () => {
+    assert.equal(flags.versionedCheckoutEnabled(), false);
+  });
+  withEnv({
+    COMMERCIAL_PRICING_PREVIEW_ENABLED: 'true',
+    SAAS_COMMERCIAL_DATABASE_MODE: 'production',
+    SAAS_COMMERCIAL_PRODUCTION_ENABLED: 'on',
+    SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED: 'off',
+    SAAS_COMMERCIAL_MP_SANDBOX_ENABLED: 'off',
+    MERCADO_PAGO_SAAS_ENABLED: 'on',
+    MERCADO_PAGO_SAAS_SANDBOX_ENABLED: 'off',
+    MERCADO_PAGO_SAAS_PRODUCTION_ENABLED: 'on',
+    MERCADO_PAGO_SAAS_LIVE: 'on',
+    SAAS_COMMERCIAL_CHECKOUT_ENABLED: 'on',
+    SAAS_COMMERCIAL_BILLING_ENABLED: 'on',
+  }, () => {
+    assert.equal(flags.versionedCheckoutEnabled(), true);
+  });
+  withEnv({
+    COMMERCIAL_PRICING_PREVIEW_ENABLED: 'true',
+    SAAS_COMMERCIAL_DATABASE_MODE: 'production',
+    SAAS_COMMERCIAL_PRODUCTION_ENABLED: 'on',
+    SAAS_COMMERCIAL_MOCK_GATEWAY_ENABLED: 'on',
+    MERCADO_PAGO_SAAS_ENABLED: 'on',
+    MERCADO_PAGO_SAAS_PRODUCTION_ENABLED: 'on',
+    MERCADO_PAGO_SAAS_LIVE: 'on',
+    SAAS_COMMERCIAL_CHECKOUT_ENABLED: 'on',
+    SAAS_COMMERCIAL_BILLING_ENABLED: 'on',
+  }, () => {
+    assert.equal(flags.versionedCheckoutEnabled(), false);
+  });
+});

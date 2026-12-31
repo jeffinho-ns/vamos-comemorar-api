@@ -99,22 +99,8 @@ CREATE TABLE IF NOT EXISTS commercial_usage_alerts (
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-DO $$
-DECLARE
-  constraint_name TEXT;
-BEGIN
-  FOR constraint_name IN
-    SELECT c.conname
-      FROM pg_constraint c
-      JOIN pg_class t ON t.oid = c.conrelid
-      JOIN pg_namespace n ON n.oid = t.relnamespace
-     WHERE n.nspname = 'meu_backup_db'
-       AND t.relname = 'commercial_onboarding_steps'
-       AND c.contype = 'u'
-  LOOP
-    EXECUTE format('ALTER TABLE meu_backup_db.commercial_onboarding_steps DROP CONSTRAINT IF EXISTS %I', constraint_name);
-  END LOOP;
-END $$;
-
+-- Onboarding continua único por organização, como em 034.
+-- As queries atuais atualizam o passo só por organization_id + flow + step.
+-- Trocar essa unicidade por casa quebraria o wizard dos clientes já provisionados.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_commercial_onboarding_house
   ON commercial_onboarding_steps (organization_id, COALESCE(establishment_id, 0), flow_key, flow_version, step_key);
