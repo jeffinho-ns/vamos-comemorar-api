@@ -149,6 +149,16 @@ module.exports = function commercialPortal(pool) {
     } catch (error) { return next(error); }
   });
 
+  // Isolated preview; never creates drafts, subscriptions, grants or payments.
+  router.get('/pricing/offers', async (_req, res, next) => {
+    if (process.env.COMMERCIAL_PRICING_PREVIEW_ENABLED !== 'true') return res.sendStatus(404);
+    try {
+      const { rows } = await pool.query(`SELECT DISTINCT ON (offer_key) offer_key, version, amount_cents, module_keys
+        FROM meu_backup_db.commercial_offer_versions ORDER BY offer_key, version DESC`);
+      return res.json({ offers: rows, checkoutEnabled: false, billingUnit: 'establishment', setupCents: 0 });
+    } catch (error) { return next(error); }
+  });
+
   router.get('/cep/:postalCode', (req, res) => {
     try {
       const found = journey.lookupCep(req.params.postalCode);
