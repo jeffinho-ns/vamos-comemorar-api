@@ -164,6 +164,24 @@ test('legacy management routes require auth even with flag off', async () => {
   }
 });
 
+test('catalog delete requires auth when flag is on', async () => {
+  const previous = process.env.ESTABLISHMENT_MEDIA_ENABLED;
+  process.env.ESTABLISHMENT_MEDIA_ENABLED = 'true';
+  const app = express();
+  app.use('/api/media', require('../../routes/establishmentMedia')({ query: async () => ({ rows: [] }) }));
+  const server = await listen(app);
+  try {
+    const res = await request(server, {
+      method: 'DELETE',
+      path: '/api/media/establishments/17/assets/9?module=cardapio',
+    });
+    assert.equal(res.status, 403);
+  } finally {
+    server.close();
+    process.env.ESTABLISHMENT_MEDIA_ENABLED = previous;
+  }
+});
+
 test('public images reject traversal', async () => {
   const app = express();
   app.use('/public', require('../../routes/publicImages'));

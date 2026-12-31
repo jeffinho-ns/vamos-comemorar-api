@@ -9,6 +9,7 @@ const { limiter60PerMin } = require('../middleware/rateLimiters');
 const { authorizeMediaHouse, listAuthorizedMediaEstablishments } = require('../services/establishmentMediaAccess');
 const { listMediaAssets } = require('../services/establishmentMediaCatalog');
 const { persistUploadedAsset } = require('../services/establishmentMediaCatalogWrite');
+const { deleteMediaAssetIfUnused, positiveAssetId } = require('../services/establishmentMediaDelete');
 const { isEstablishmentMediaEnabled, parseMediaModule, safeOriginalFilename } = require('../services/establishmentMediaFlags');
 const storage = require('../services/firebaseStorageAdminService');
 
@@ -135,6 +136,24 @@ module.exports = function establishmentMediaRouter(pool) {
       return res.status(persisted.status).json({ error: persisted.error });
     }
     return res.status(201).json({ asset: serialize(persisted.asset) });
+  });
+
+  router.delete(route + '/:assetId', async (req, res, next) => {
+    req.query.module = 'cardapio';
+    return authorize(true)(req, res, next);
+  }, async (req, res) => {
+    const assetId = positiveAssetId(req.params.assetId);
+    if (!assetId) return res.status(400).json({ error: 'Imagem inválida.' });
+    try {
+      const result = await deleteMediaAssetIfUnused(pool, req.mediaHouse, assetId);
+      if (result.status !== 200) {
+        return res.status(result.status).json({ error: result.error, usage: result.usage || undefined });
+      }
+      return res.json({ success: true, asset: result.asset });
+    } catch (err) {
+      console.error('[media] delete failed', req.mediaHouse.id, assetId, err.message);
+      return res.sendStatus(503);
+    }
   });
   return router;
 };
