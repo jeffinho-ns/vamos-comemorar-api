@@ -161,7 +161,7 @@ class EventosController {
     try {
       const { establishment_id } = req.query;
 
-      if (establishment_id && !canReadEstablishment(req, establishment_id)) {
+      if (establishment_id && !canReadEstablishment(req, establishment_id, 'place')) {
         return res.status(404).json({ success: false, error: 'Estabelecimento não encontrado' });
       }
 
@@ -390,7 +390,7 @@ class EventosController {
     try {
       const { establishment_id, status, tipo_evento, data_inicio, data_fim, data_evento, limit } = req.query;
 
-      if (establishment_id && !canReadEstablishment(req, establishment_id)) {
+      if (establishment_id && !canReadEstablishment(req, establishment_id, 'place')) {
         return res.status(404).json({ success: false, error: 'Estabelecimento não encontrado' });
       }
       

@@ -143,7 +143,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, establishment_id, 'Estabelecimento não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishment_id, 'operational', 'Estabelecimento não encontrado'))) {
         return;
       }
 
@@ -255,7 +255,7 @@ module.exports = (pool) => {
       if (existing.rows.length === 0) {
         return res.status(404).json({ success: false, error: 'Bloqueio não encontrado' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].establishment_id, 'Bloqueio não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existing.rows[0].establishment_id, 'operational', 'Bloqueio não encontrado'))) {
         return;
       }
 
@@ -294,7 +294,7 @@ module.exports = (pool) => {
       if (existing.rows.length === 0) {
         return res.status(404).json({ success: false, error: 'Bloqueio não encontrado' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].establishment_id, 'Bloqueio não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existing.rows[0].establishment_id, 'operational', 'Bloqueio não encontrado'))) {
         return;
       }
       await pool.query('DELETE FROM restaurant_reservation_blocks WHERE id = $1', [id]);

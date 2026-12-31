@@ -40,10 +40,16 @@ async function filterScopeByActiveOrganization(pool, user, scope) {
     const establishmentIds = (scope.establishmentIds || [])
       .map(Number)
       .filter((id) => Number.isFinite(id) && id > 0 && allowed.has(id));
+    const placeIds = rows.map((row) => Number(row.legacy_place_id)).filter((id) => id > 0);
+    const barIds = rows.map((row) => Number(row.legacy_bar_id)).filter((id) => id > 0);
+    const canonicalIds = rows.map((row) => Number(row.id)).filter((id) => id > 0);
     return {
       ...scope,
       organizationIds: organizationIds.includes(active) ? [active] : organizationIds,
       establishmentIds,
+      placeIds: (scope.placeIds || placeIds).filter((id) => placeIds.includes(Number(id))),
+      barIds: (scope.barIds || barIds).filter((id) => barIds.includes(Number(id))),
+      canonicalIds: (scope.canonicalIds || canonicalIds).filter((id) => canonicalIds.includes(Number(id))),
     };
   } catch (_) {
     return { ...scope, organizationIds: [], establishmentIds: [] };

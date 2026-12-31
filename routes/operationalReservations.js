@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { assertCommercialTestPool } = require('../commercial/portalGuard');
-const { readOperationsActor, placeInHouse } = require('../commercial/houseBoundary');
+const { readOperationsActor, placeInHouse, houseHasModule } = require('../commercial/houseBoundary');
 
 function guard(pool) {
   return async function isolated(_req, res, next) {
@@ -32,9 +32,13 @@ function reservationsRouter(pool) {
   router.get('/', async (req, res, next) => {
     try {
       const actor = readOperationsActor(req.headers.authorization);
+      if (!actor) return res.status(401).json({ error: 'sessao_invalida' });
       const establishmentId = Number(req.query.establishment_id);
-      if (actor && !(await placeInHouse(pool, actor, establishmentId))) {
+      if (!(await placeInHouse(pool, actor, establishmentId))) {
         return res.json({ reservations: [] });
+      }
+      if (!(await houseHasModule(pool, actor, establishmentId, 'reservas'))) {
+        return res.status(403).json({ error: 'modulo_nao_contratado' });
       }
       const rows = await pool.query(
         `SELECT r.*, a.name AS area_name
@@ -53,6 +57,7 @@ function reservationsRouter(pool) {
       const actor = readOperationsActor(req.headers.authorization);
       if (!actor) return res.status(401).json({ error: 'sessao_invalida' });
       if (!(await placeInHouse(pool, actor, req.body?.establishment_id))) return res.status(403).json({ error: 'fora_da_casa' });
+      if (!(await houseHasModule(pool, actor, req.body?.establishment_id, 'reservas'))) return res.status(403).json({ error: 'modulo_nao_contratado' });
       const saved = await writeReservation(pool, req.body || {});
       if (!saved) return res.status(400).json({ error: 'reserva_invalida' });
       res.status(201).json({ success: true, id: saved.id, reservation: saved });
@@ -64,6 +69,7 @@ function reservationsRouter(pool) {
       const actor = readOperationsActor(req.headers.authorization);
       if (!actor) return res.status(401).json({ error: 'sessao_invalida' });
       if (!(await placeInHouse(pool, actor, req.body?.establishment_id))) return res.status(403).json({ error: 'fora_da_casa' });
+      if (!(await houseHasModule(pool, actor, req.body?.establishment_id, 'reservas'))) return res.status(403).json({ error: 'modulo_nao_contratado' });
       const saved = await writeReservation(pool, req.body || {}, Number(req.params.id));
       if (!saved) return res.status(400).json({ error: 'reserva_invalida' });
       res.json({ success: true, reservation: saved });

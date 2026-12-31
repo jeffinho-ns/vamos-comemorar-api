@@ -25,9 +25,13 @@ process.env.SAAS_COMMERCIAL_WEBHOOKS_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_FINANCE_PORTAL_ENABLED = 'on';
 process.env.SAAS_COMMERCIAL_SUBSCRIPTION_CHANGES_ENABLED = 'on';
 process.env.SAAS_SELF_SERVICE_ONBOARDING_ENABLED = 'on';
+process.env.SAAS_SELF_SERVICE_PROVISIONING_ENABLED = 'on';
+process.env.COMMERCIAL_PRICING_PREVIEW_ENABLED = 'true';
+process.env.SAAS_COMMERCIAL_DATABASE_MODE = 'isolated';
 
 const pool = new Pool({ connectionString, max: 4 });
 const app = express();
+app.set('pool', pool);
 app.use(cors({ origin: ['http://127.0.0.1:3020', 'http://localhost:3020'] }));
 app.use(express.json());
 const operational = require('../../routes/operationalPublicRead')(pool);
@@ -45,6 +49,7 @@ app.use('/api/restaurant-reservation-settings', reservations.settings);
 app.use('/api/admin/guest-lists', reservations.guestLists);
 app.use('/api', require('../../routes/operationalSession')(pool));
 app.use('/api/commercial', require('../../routes/commercialPortal')(pool));
+app.use('/api/superadmin', require('../../routes/superadminCommercial')(pool));
 
 const port = Number(process.env.COMMERCIAL_PORT || 3016);
 app.listen(port, '127.0.0.1', () => {

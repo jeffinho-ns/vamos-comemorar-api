@@ -783,7 +783,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, establishmentId)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentId, 'operational'))) {
         return;
       }
 
@@ -831,7 +831,7 @@ module.exports = (pool) => {
       if (!existing.rows[0]) {
         return res.status(404).json({ success: false, error: 'Reserva não encontrada' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existing.rows[0].establishment_id, 'operational'))) {
         return;
       }
 
@@ -936,7 +936,7 @@ module.exports = (pool) => {
 
       // SaaS multi-tenant: usuário escopado não lê reserva de outra casa.
       // INERTE até SAAS_MODE=on; admin/anônimo passam. 404 para não revelar existência.
-      if (!canReadEstablishment(req, reservation.establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, reservation.establishment_id, 'operational'))) {
         return res.status(404).json({ success: false, error: 'Reserva não encontrada' });
       }
 
@@ -1841,7 +1841,7 @@ module.exports = (pool) => {
 
       const existingReservation = existingReservationResult.rows[0];
 
-      if (!denyIfCannotReadEstablishment(req, res, existingReservation.establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingReservation.establishment_id, 'operational'))) {
         return;
       }
 
@@ -2249,7 +2249,7 @@ module.exports = (pool) => {
 
       const removedReservation = existingReservationResult.rows[0];
 
-      if (!denyIfCannotReadEstablishment(req, res, removedReservation.establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, removedReservation.establishment_id, 'operational'))) {
         return;
       }
 
@@ -2637,7 +2637,7 @@ module.exports = (pool) => {
         );
         scopedEstablishmentId = scopeRow.rows[0] && scopeRow.rows[0].establishment_id;
       }
-      if (!denyIfCannotReadEstablishment(req, res, scopedEstablishmentId)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, scopedEstablishmentId, 'operational'))) {
         return;
       }
 
@@ -2717,7 +2717,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, reservation.establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, reservation.establishment_id, 'operational'))) {
         return;
       }
 
@@ -2822,7 +2822,7 @@ module.exports = (pool) => {
         return res.status(404).json({ success: false, error: 'Reserva não encontrada' });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, reservation.establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, reservation.establishment_id, 'operational'))) {
         return;
       }
 
@@ -2927,7 +2927,7 @@ module.exports = (pool) => {
       if (!estRow.rows[0]) {
         return res.status(404).json({ success: false, error: 'Esta reserva não possui lista de convidados' });
       }
-      if (!canReadEstablishment(req, estRow.rows[0].establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, estRow.rows[0].establishment_id, 'operational'))) {
         return res.status(404).json({ success: false, error: 'Esta reserva não possui lista de convidados' });
       }
 
@@ -3014,7 +3014,7 @@ module.exports = (pool) => {
 
       const reservation = reservationsResult.rows[0];
 
-      if (!denyIfCannotReadEstablishment(req, res, reservation.establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, reservation.establishment_id, 'operational'))) {
         return;
       }
 

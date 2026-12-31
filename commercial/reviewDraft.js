@@ -1,6 +1,9 @@
 'use strict';
 
 const { assertTransition } = require('./journeyState');
+const { priceDraft } = require('./draftPricing');
+const { readStoredSelection, isVersionedSelection } = require('./draftSelection');
+const { storeVersionedQuote } = require('./persistVersionedQuote');
 const { priceSelection } = require('./quoteBuilder');
 
 function refuse(status, code) {
@@ -67,12 +70,14 @@ async function reviewDraft(pool, draft, mode, accountId) {
     if (latest.rows[0] && new Date(latest.rows[0].valid_until).getTime() < Date.now()) {
       refuse(409, 'cotacao_expirada');
     }
-    current.selection = Array.isArray(current.selection) ? current.selection : [];
-    const priced = await priceSelection(client, current.selection, mode);
+    current.selection = readStoredSelection(current.selection);
+    const priced = await priceDraft(client, current.selection, mode);
     let stored;
     if (latest.rows[0]) {
       if (Number(latest.rows[0].total_cents) !== priced.totalCents) refuse(409, 'cotacao_desatualizada');
-      stored = { quote: latest.rows[0], lines: priced.lines };
+      stored = { quote: latest.rows[0], lines: priced.quoteLines || priced.lines, houses: priced.lines };
+    } else if (isVersionedSelection(current.selection)) {
+      stored = await storeVersionedQuote(client, current, mode, priced);
     } else {
       stored = await storeQuote(client, current, mode);
     }

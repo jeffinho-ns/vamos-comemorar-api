@@ -268,7 +268,7 @@ module.exports = (pool) => {
         return res.status(400).json({ success: false, error: 'Campo obrigatório: establishment_id.' });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Estabelecimento não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentIdNumber, 'operational', 'Estabelecimento não encontrado'))) {
         return;
       }
 
@@ -327,7 +327,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Estabelecimento não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentIdNumber, 'operational', 'Estabelecimento não encontrado'))) {
         return;
       }
 
@@ -417,7 +417,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Área não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentIdNumber, 'operational', 'Área não encontrada'))) {
         return;
       }
 
@@ -532,7 +532,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Área não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentIdNumber, 'operational', 'Área não encontrada'))) {
         return;
       }
 

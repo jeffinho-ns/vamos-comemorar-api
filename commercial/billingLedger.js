@@ -180,13 +180,25 @@ async function financeForAccount(pool, accountId) {
   );
   const sub = subscription.rows[0];
   if (!sub) return { subscription: null, items: [], invoices: [], payments: [], pendingChange: null };
-  const items = await pool.query(
-    `SELECT i.item_key, i.unit_cents, i.quantity, i.status
-       FROM meu_backup_db.commercial_subscription_items i
-       JOIN meu_backup_db.commercial_subscriptions s ON s.id = i.subscription_id
-      WHERE s.public_id = $1`,
-    [sub.public_id],
-  );
+  let items;
+  try {
+    items = await pool.query(
+      `SELECT i.item_key, i.unit_cents, i.quantity, i.status, i.establishment_ref, i.package_key, i.offer_version, i.discount_cents
+         FROM meu_backup_db.commercial_subscription_items i
+         JOIN meu_backup_db.commercial_subscriptions s ON s.id = i.subscription_id
+        WHERE s.public_id = $1`,
+      [sub.public_id],
+    );
+  } catch (error) {
+    if (!error || error.code !== '42703') throw error;
+    items = await pool.query(
+      `SELECT i.item_key, i.unit_cents, i.quantity, i.status
+         FROM meu_backup_db.commercial_subscription_items i
+         JOIN meu_backup_db.commercial_subscriptions s ON s.id = i.subscription_id
+        WHERE s.public_id = $1`,
+      [sub.public_id],
+    );
+  }
   const invoices = await pool.query(
     `SELECT inv.cycle, inv.status, inv.amount_cents, inv.currency, inv.fiscal_document
        FROM meu_backup_db.commercial_invoices inv
@@ -225,7 +237,7 @@ async function openNextCycle(pool, accountId) {
   try {
     await client.query('BEGIN');
     const sub = await client.query(
-      `SELECT id, status, amount_cents, currency FROM meu_backup_db.commercial_subscriptions
+      `SELECT id, account_id, status, amount_cents, currency FROM meu_backup_db.commercial_subscriptions
         WHERE account_id = $1 ORDER BY id DESC LIMIT 1 FOR UPDATE`,
       [accountId],
     );
@@ -244,11 +256,13 @@ async function openNextCycle(pool, accountId) {
       await client.query('COMMIT');
       return { status: 'past_due' };
     }
+    const { applyPendingChange } = require('./applyPendingChange');
+    const applied = await applyPendingChange(client, sub.rows[0]);
     await client.query(
       `INSERT INTO meu_backup_db.commercial_invoices
          (subscription_id, cycle, status, amount_cents, currency, due_at)
        VALUES ($1,$2,'open',$3,$4,$5)`,
-      [sub.rows[0].id, invoice.rows[0].cycle + 1, sub.rows[0].amount_cents, sub.rows[0].currency, now()],
+      [sub.rows[0].id, invoice.rows[0].cycle + 1, applied.amountCents, sub.rows[0].currency, now()],
     );
     await client.query('COMMIT');
     return { status: 'open', cycle: invoice.rows[0].cycle + 1 };
@@ -302,6 +316,12 @@ async function cancelSubscription(pool, accountId, options = {}) {
     [sub.id],
   );
   if (!updated.rows[0]) refuse(404, 'assinatura_ausente');
+  await pool.query(
+    `UPDATE meu_backup_db.commercial_change_requests
+        SET status = 'canceled'
+      WHERE subscription_id = $1 AND status = 'pending'`,
+    [sub.id],
+  );
 
   if (remoteResult) {
     return {
@@ -361,19 +381,38 @@ async function openDispute(pool, accountId) {
   return { status: 'opened', externalId };
 }
 
-async function requestChange(pool, accountId, keys, mode) {
-  const priced = await priceSelection(pool, keys, mode);
+async function requestChange(pool, accountId, input, mode) {
+  const { isVersionedJourneyEnabled } = require('./versionedJourneyFlags');
+  const { ignoreClientTotal } = require('./applyPendingChange');
+  const body = ignoreClientTotal(Array.isArray(input) ? { keys: input } : (input || {}));
+  let priced;
+  let requested;
+  if (isVersionedJourneyEnabled() && Array.isArray(body.establishments)) {
+    const { normalizeDraftSelection } = require('./draftSelection');
+    const { priceDraftSelection } = require('./versionedQuote');
+    requested = normalizeDraftSelection({ establishments: body.establishments }, { versioned: true });
+    priced = await priceDraftSelection(pool, requested);
+  } else {
+    requested = Array.isArray(body.keys) ? body.keys.map(String) : [];
+    priced = await priceSelection(pool, requested, mode);
+  }
   const sub = await pool.query(
-    `SELECT id FROM meu_backup_db.commercial_subscriptions WHERE account_id = $1 ORDER BY id DESC LIMIT 1`,
+    `SELECT id, amount_cents FROM meu_backup_db.commercial_subscriptions WHERE account_id = $1 ORDER BY id DESC LIMIT 1`,
     [accountId],
   );
   if (!sub.rows[0]) refuse(404, 'assinatura_ausente');
+  await pool.query(
+    `UPDATE meu_backup_db.commercial_change_requests
+        SET status = 'canceled'
+      WHERE subscription_id = $1 AND status = 'pending'`,
+    [sub.rows[0].id],
+  );
   const created = await pool.query(
     `INSERT INTO meu_backup_db.commercial_change_requests
        (subscription_id, status, requested_keys, amount_cents, apply_at, proportional)
      VALUES ($1,'pending',$2::jsonb,$3,'next_cycle',false)
      RETURNING id, amount_cents, apply_at, proportional`,
-    [sub.rows[0].id, JSON.stringify(keys), priced.totalCents],
+    [sub.rows[0].id, JSON.stringify(requested), priced.totalCents],
   );
   return created.rows[0];
 }

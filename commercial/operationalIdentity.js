@@ -27,20 +27,42 @@ async function loadOwner(pool, accountId) {
   return found.rows[0] || null;
 }
 
-async function contractedModules(pool, organizationId) {
+async function contractedModules(pool, organizationId, establishmentId) {
   const found = await pool.query(
     `SELECT module_key FROM meu_backup_db.commercial_grants
       WHERE organization_id = $1 AND is_enabled = TRUE
+        AND ($2::int IS NULL OR establishment_id = $2)
       ORDER BY module_key`,
-    [organizationId],
+    [organizationId, establishmentId || null],
   );
   return found.rows.map((row) => row.module_key);
+}
+
+async function contractedHouses(pool, organizationId) {
+  const found = await pool.query(
+    `SELECT e.id, e.legacy_place_id, e.legacy_bar_id, e.name,
+            COALESCE(array_agg(g.module_key ORDER BY g.module_key) FILTER (WHERE g.is_enabled), '{}') AS modules
+       FROM meu_backup_db.establishments e
+       LEFT JOIN meu_backup_db.commercial_grants g
+         ON g.establishment_id = e.id AND g.organization_id = e.organization_id
+      WHERE e.organization_id = $1
+      GROUP BY e.id
+      ORDER BY e.id`,
+    [organizationId],
+  );
+  return found.rows.map((row) => ({
+    establishmentId: row.id,
+    name: row.name,
+    modules: row.modules || [],
+    establishmentIds: [row.legacy_place_id, row.legacy_bar_id, row.id].map(Number).filter((id) => id > 0),
+  }));
 }
 
 async function issueOperationalSession(pool, accountId) {
   const owner = await loadOwner(pool, accountId);
   if (!owner) refuse(404, 'acesso_operacional_indisponivel');
-  const modules = await contractedModules(pool, owner.organization_id);
+  const houses = await contractedHouses(pool, owner.organization_id);
+  const modules = [...new Set(houses.flatMap((house) => house.modules))];
   if (modules.length === 0) refuse(404, 'acesso_operacional_indisponivel');
 
   const existing = await pool.query(
@@ -71,16 +93,16 @@ async function issueOperationalSession(pool, accountId) {
     );
   }
 
-  await pool.query(
-    `INSERT INTO meu_backup_db.memberships (user_id, organization_id, establishment_id, is_active)
-     VALUES ($1, $2, $3, TRUE)
-     ON CONFLICT (user_id, organization_id, establishment_id) DO NOTHING`,
-    [userId, owner.organization_id, owner.establishment_id],
-  );
+  for (const house of houses) {
+    await pool.query(
+      `INSERT INTO meu_backup_db.memberships (user_id, organization_id, establishment_id, is_active)
+       VALUES ($1, $2, $3, TRUE)
+       ON CONFLICT (user_id, organization_id, establishment_id) DO NOTHING`,
+      [userId, owner.organization_id, house.establishmentId],
+    );
+  }
 
-  const establishmentIds = [owner.legacy_place_id, owner.legacy_bar_id, owner.establishment_id]
-    .map(Number)
-    .filter((id) => Number.isInteger(id) && id > 0);
+  const establishmentIds = [...new Set(houses.flatMap((house) => house.establishmentIds))];
   const token = jwt.sign(
     {
       id: userId,
@@ -101,6 +123,7 @@ async function issueOperationalSession(pool, accountId) {
     created,
     modules,
     establishmentIds: [...new Set(establishmentIds)],
+    establishments: houses,
     organizationId: owner.organization_id,
   };
 }

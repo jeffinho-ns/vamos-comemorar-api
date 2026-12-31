@@ -14,6 +14,7 @@
 const { isSaasObserving, isSaasEnforced } = require('./featureFlags');
 const { loadUserScope, canAccessEstablishment } = require('./tenantScope');
 const { filterScopeByActiveOrganization } = require('./orgIsolation');
+const { attachTypedIds } = require('./typedScope');
 const { runWithRequestTenant } = require('./requestContext');
 const { selectActiveOrganization } = require('./activeOrganization');
 const { closureReadAllowed } = require('../commercial/enforceOnRequest');
@@ -100,12 +101,16 @@ function tenantMiddleware(options = {}) {
       : req.user;
     const filteredScope = isAdmin
       ? scope
-      : await filterScopeByActiveOrganization(pool, activeUser, scope);
+      : await attachTypedIds(pool, await filterScopeByActiveOrganization(pool, activeUser, scope));
 
     req.tenant = {
       isAdmin,
       organizationIds: isAdmin ? scope.organizationIds : (filteredScope.organizationIds || scope.organizationIds),
       establishmentIds: isAdmin ? scope.establishmentIds : (filteredScope.establishmentIds || []),
+      placeIds: isAdmin ? [] : (filteredScope.placeIds || []),
+      barIds: isAdmin ? [] : (filteredScope.barIds || []),
+      canonicalIds: isAdmin ? [] : (filteredScope.canonicalIds || []),
+      listingEstablishmentIds: isAdmin ? [] : (filteredScope.listingEstablishmentIds || filteredScope.establishmentIds || []),
       establishmentId: requestedEst,
       primaryOrganizationId,
     };
@@ -150,6 +155,10 @@ function tenantMiddleware(options = {}) {
       isAdmin,
       organizationIds: isAdmin ? scope.organizationIds : (filteredScope.organizationIds || []),
       establishmentIds: isAdmin ? scope.establishmentIds : (filteredScope.establishmentIds || []),
+      placeIds: isAdmin ? [] : (filteredScope.placeIds || []),
+      barIds: isAdmin ? [] : (filteredScope.barIds || []),
+      canonicalIds: isAdmin ? [] : (filteredScope.canonicalIds || []),
+      listingEstablishmentIds: isAdmin ? [] : (filteredScope.listingEstablishmentIds || filteredScope.establishmentIds || []),
       establishmentId: requestedEst,
       primaryOrganizationId,
       organizationStatus,

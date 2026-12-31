@@ -129,7 +129,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!canReadEstablishment(req, walkInsResult.rows[0].establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, walkInsResult.rows[0].establishment_id, 'operational'))) {
         return res.status(404).json({
           success: false,
           error: 'Passante não encontrado'
@@ -188,7 +188,7 @@ module.exports = (pool) => {
       // acesso cruzado quando SAAS on — mesma política do PUT/DELETE desta rota.
       if (
         establishmentIdNumber != null &&
-        !denyIfCannotReadEstablishment(req, res, establishmentIdNumber, 'Estabelecimento inválido ou fora do escopo.')
+        !(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentIdNumber, 'operational', 'Estabelecimento inválido ou fora do escopo.'))
       ) {
         return;
       }
@@ -273,7 +273,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, existingWalkInResult.rows[0].establishment_id, 'Passante não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingWalkInResult.rows[0].establishment_id, 'operational', 'Passante não encontrado'))) {
         return;
       }
       
@@ -343,7 +343,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, existingWalkInResult.rows[0].establishment_id, 'Passante não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingWalkInResult.rows[0].establishment_id, 'operational', 'Passante não encontrado'))) {
         return;
       }
 

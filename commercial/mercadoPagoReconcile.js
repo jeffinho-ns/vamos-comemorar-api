@@ -66,6 +66,7 @@ async function reconcileMercadoPago(pool, { topic, dataId, provider }) {
     ...applied,
     confirmed: applied.paymentStatus === 'approved',
     consulted: true,
+    externalReference: consulted.externalReference,
   };
 }
 

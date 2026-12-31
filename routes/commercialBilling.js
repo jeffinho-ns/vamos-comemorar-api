@@ -15,6 +15,7 @@ const billing = require('../commercial/billingCore');
 const { verifyWebhookSignature, assertCheckoutReady } = require('../commercial/mercadoPagoSubscriptionProvider');
 const { reconcileMercadoPago, reconcileKnownPayment } = require('../commercial/mercadoPagoReconcile');
 const { financeForAccount } = require('../commercial/billingCore');
+const { provisionAfterPayment } = require('../commercial/provisionAfterPayment');
 
 const MOCK_WEBHOOK_SECRET = 'saas-mock-webhook-not-a-secret';
 const webhookHits = new Map();
@@ -141,7 +142,10 @@ function mountBilling(router, { pool, account }) {
         return res.json({ status: result.status, confirmed: false });
       }
       const synced = await reconcileKnownPayment(pool, result.externalReference);
-      return res.json({ status: result.status, confirmed: synced.confirmed === true, consulted: true });
+      const provisioning = synced.confirmed === true
+        ? await provisionAfterPayment(pool, { applied: { applied: true, paymentStatus: 'approved' }, externalReference: result.externalReference })
+        : null;
+      return res.json({ status: result.status, confirmed: synced.confirmed === true, consulted: true, provisioning });
     } catch (error) { return next(error); }
   });
 
@@ -175,7 +179,13 @@ function mountBilling(router, { pool, account }) {
       if (!applied.applied || applied.paymentStatus !== status) {
         return res.status(409).json({ error: 'pagamento_nao_aplicado', ...applied, simulated: true });
       }
-      return res.json({ ...applied, simulated: true });
+      let provisioning = null;
+      if (status === 'approved' && require('../commercial/flags').isFlagOn('SAAS_SELF_SERVICE_PROVISIONING_ENABLED')) {
+        provisioning = await require('../commercial/provisioningOrchestrator').runProvisioning(pool, {
+          subscriptionPublicId: finance.subscription.public_id,
+        });
+      }
+      return res.json({ ...applied, simulated: true, provisioning });
     } catch (error) { return next(error); }
   });
 
@@ -202,7 +212,11 @@ function mountBilling(router, { pool, account }) {
         currency: req.body.currency || 'BRL',
         sequence: Number(req.body.sequence || 1),
       });
-      return res.json(applied);
+      const provisioning = await provisionAfterPayment(pool, {
+        applied,
+        externalReference: req.body.externalReference,
+      });
+      return res.json(provisioning ? { ...applied, provisioning } : applied);
     } catch (error) { return next(error); }
   });
 
@@ -225,7 +239,11 @@ function mountBilling(router, { pool, account }) {
         topic: (req.body && (req.body.type || req.body.topic)) || 'payment',
         dataId: String(dataId),
       });
-      return res.status(200).json(reconciled);
+      const provisioning = await provisionAfterPayment(pool, {
+        applied: reconciled,
+        externalReference: reconciled && reconciled.externalReference,
+      });
+      return res.status(200).json(provisioning ? { ...reconciled, provisioning } : reconciled);
     } catch (error) { return next(error); }
   });
 
@@ -265,7 +283,7 @@ function mountBilling(router, { pool, account }) {
       if (!isSubscriptionChangesEnabled()) return res.status(404).json({ error: 'not_found' });
       const mode = isCommercialDemoEnabled() ? 'demonstration' : 'contract';
       const change = await billing.requestChange(
-        pool, req.commercialAccountId, req.body.keys || [], mode,
+        pool, req.commercialAccountId, req.body || {}, mode,
       );
       return res.status(201).json({ ...change, immediate: false, proportional: false });
     } catch (error) { return next(error); }

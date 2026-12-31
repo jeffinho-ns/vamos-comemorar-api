@@ -32,21 +32,34 @@ module.exports = function operationalSession(pool) {
     try {
       const user = readOperationsToken(req.headers.authorization);
       if (!user) return res.status(401).json({ error: 'sessao_invalida' });
-      const grants = await pool.query(
-        `SELECT module_key FROM meu_backup_db.commercial_grants
-          WHERE organization_id = $1 AND is_enabled = TRUE`,
+      const requested = Number(req.query.establishment_id);
+      const houses = await pool.query(
+        `SELECT e.id, e.legacy_place_id, e.legacy_bar_id, e.name,
+                COALESCE(array_agg(g.module_key ORDER BY g.module_key) FILTER (WHERE g.is_enabled), '{}') AS modules
+           FROM meu_backup_db.establishments e
+           LEFT JOIN meu_backup_db.commercial_grants g
+             ON g.establishment_id = e.id AND g.organization_id = e.organization_id
+          WHERE e.organization_id = $1
+          GROUP BY e.id
+          ORDER BY e.id`,
         [user.organization_id],
       );
-      const modules = grants.rows.map((row) => row.module_key);
-      const places = await pool.query(
-        `SELECT legacy_place_id, legacy_bar_id, id
-           FROM meu_backup_db.establishments
-          WHERE organization_id = $1`,
-        [user.organization_id],
-      );
-      const establishmentIds = places.rows.flatMap((row) => [row.legacy_place_id, row.legacy_bar_id, row.id])
-        .map(Number)
-        .filter((id) => Number.isInteger(id) && id > 0);
+      const mapped = houses.rows.map((row) => ({
+        establishmentId: row.id,
+        name: row.name,
+        modules: row.modules || [],
+        establishmentIds: [row.legacy_place_id, row.legacy_bar_id, row.id].map(Number).filter((id) => id > 0),
+      }));
+      const selected = Number.isInteger(requested) && requested > 0
+        ? mapped.find((house) => house.establishmentIds.includes(requested) || house.establishmentId === requested)
+        : null;
+      if (Number.isInteger(requested) && requested > 0 && !selected) {
+        return res.status(404).json({ success: false, error: 'Estabelecimento não encontrado' });
+      }
+      const modules = selected
+        ? selected.modules
+        : [...new Set(mapped.flatMap((house) => house.modules))];
+      const establishmentIds = (selected ? [selected] : mapped).flatMap((house) => house.establishmentIds);
       res.json({
         success: true,
         data: {
@@ -55,6 +68,8 @@ module.exports = function operationalSession(pool) {
           permissions: modules.flatMap((key) => [`${key}:read`, `${key}:update`]),
           organizationId: user.organization_id,
           establishmentIds: [...new Set(establishmentIds)],
+          establishments: mapped,
+          selectedEstablishmentId: selected ? selected.establishmentId : null,
           legacyScoped: false,
           isAccountAdmin: false,
           commercialMode: 'self_service',

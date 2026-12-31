@@ -199,7 +199,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       }
 
       const listEstablishmentId = await resolveGuestListEstablishmentId(pool, list_id);
-      if (!denyIfCannotReadEstablishment(req, res, listEstablishmentId, 'Lista não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, listEstablishmentId, 'operational', 'Lista não encontrada'))) {
         return;
       }
 
@@ -232,7 +232,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       }
 
       const listEstablishmentId = await resolveGuestListEstablishmentId(pool, list_id);
-      if (!canReadEstablishment(req, listEstablishmentId)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, listEstablishmentId, 'operational'))) {
         return res.status(404).json({ success: false, error: 'Lista não encontrada' });
       }
 
@@ -317,7 +317,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       }
 
       const guestEstablishmentId = await resolveGuestEstablishmentId(pool, guest_id);
-      if (!denyIfCannotReadEstablishment(req, res, guestEstablishmentId, 'Convidado não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, guestEstablishmentId, 'operational', 'Convidado não encontrado'))) {
         return;
       }
 
@@ -354,7 +354,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       }
 
       const guestEstablishmentId = await resolveGuestEstablishmentId(pool, guest_id);
-      if (!denyIfCannotReadEstablishment(req, res, guestEstablishmentId, 'Convidado não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, guestEstablishmentId, 'operational', 'Convidado não encontrado'))) {
         return;
       }
 
@@ -399,7 +399,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, establishment_id, 'Estabelecimento não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishment_id, 'operational', 'Estabelecimento não encontrado'))) {
         return;
       }
 
@@ -513,7 +513,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       const guest = guestResult.rows[0];
 
       const guestEstablishmentId = await resolveGuestEstablishmentId(pool, id);
-      if (!denyIfCannotReadEstablishment(req, res, guestEstablishmentId, 'Convidado não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, guestEstablishmentId, 'operational', 'Convidado não encontrado'))) {
         return;
       }
 
@@ -638,7 +638,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       const guest = guestResult.rows[0];
 
       const guestEstablishmentId = await resolveGuestEstablishmentId(pool, id);
-      if (!denyIfCannotReadEstablishment(req, res, guestEstablishmentId, 'Convidado não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, guestEstablishmentId, 'operational', 'Convidado não encontrado'))) {
         return;
       }
 
@@ -819,7 +819,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       const scopedRows = [];
       for (const row of searchResult.rows) {
         const establishmentId = await resolveGuestListEstablishmentId(pool, row.guest_list_id);
-        if (canReadEstablishment(req, establishmentId)) scopedRows.push(row);
+        if (await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, establishmentId, 'operational')) scopedRows.push(row);
       }
       searchResult.rows = scopedRows;
       
@@ -889,7 +889,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       const guestList = guestListResult.rows[0];
 
       const listEstablishmentId = await resolveGuestListEstablishmentId(pool, id);
-      if (!denyIfCannotReadEstablishment(req, res, listEstablishmentId, 'Lista de convidados não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, listEstablishmentId, 'operational', 'Lista de convidados não encontrada'))) {
         return;
       }
 
@@ -940,7 +940,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       }
 
       const listEstablishmentId = await resolveGuestListEstablishmentId(pool, id);
-      if (!canReadEstablishment(req, listEstablishmentId)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, listEstablishmentId, 'operational'))) {
         return res.status(404).json({
           success: false,
           error: 'Lista de convidados não encontrada'
@@ -1016,7 +1016,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       }
 
       const listEstablishmentId = await resolveGuestListEstablishmentId(pool, id);
-      if (!denyIfCannotReadEstablishment(req, res, listEstablishmentId, 'Lista de convidados não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, listEstablishmentId, 'operational', 'Lista de convidados não encontrada'))) {
         return;
       }
 
@@ -1101,7 +1101,7 @@ module.exports = (pool, checkAndAwardGifts = null) => {
       }
 
       const listEstablishmentId = await resolveGuestListEstablishmentId(pool, id);
-      if (!denyIfCannotReadEstablishment(req, res, listEstablishmentId, 'Lista de convidados não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, listEstablishmentId, 'operational', 'Lista de convidados não encontrada'))) {
         return;
       }
 

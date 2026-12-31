@@ -103,8 +103,22 @@ async function runProvisioning(pool, input) {
     );
     const run = locked.rows[0];
     if (run.status === 'completed') {
+      let establishments;
+      try {
+        const housed = await client.query(
+          `SELECT establishment_ref AS reference, establishment_id AS "establishmentId", module_keys AS modules
+             FROM meu_backup_db.commercial_provisioning_houses WHERE run_id = $1 ORDER BY id`,
+          [run.id],
+        );
+        if (housed.rows.length) establishments = housed.rows;
+      } catch (error) {
+        if (!error || error.code !== '42P01') throw error;
+      }
       await client.query('COMMIT');
-      return { status: 'completed', reused: true, organizationId: run.organization_id, establishmentId: run.establishment_id };
+      return {
+        status: 'completed', reused: true, organizationId: run.organization_id,
+        establishmentId: run.establishment_id, establishments,
+      };
     }
     if (run.status === 'canceled') {
       await client.query('COMMIT');
@@ -134,7 +148,14 @@ async function runProvisioning(pool, input) {
       await saveRun(client, run.id, { status: 'processing', step: 'organization', stepStatus: 'completed', organizationId });
     }
     let establishmentId = run.establishment_id;
-    if (!establishmentId) {
+    const { loadContractedHouses, provisionContractedHouses } = require('./provisionVersioned');
+    let contractedHouses = [];
+    try {
+      contractedHouses = await loadContractedHouses(client, row.id);
+    } catch (error) {
+      if (!error || error.code !== '42P01') throw error;
+    }
+    if (!establishmentId && !contractedHouses.length) {
       const org = { id: organizationId, name: row.establishment_name };
       const slug = `${normalizeEstablishmentSlug(row.establishment_name).slice(0, 90) || 'est'}-${String(row.public_id).slice(0, 8)}`;
       const legacy = await client.query(
@@ -174,6 +195,29 @@ async function runProvisioning(pool, input) {
       await saveRun(client, run.id, { status: 'blocked', step: 'entitlements', stepStatus: 'blocked', organizationId, establishmentId, error: lateFailure });
       await client.query('COMMIT');
       return { status: 'blocked', reason: lateFailure, organizationId, establishmentId, reused: !inserted.rows[0] };
+    }
+    if (contractedHouses.length) {
+      const establishments = await provisionContractedHouses(client, {
+        runId: run.id,
+        organizationId,
+        organizationName: row.establishment_name,
+        subscriptionId: row.id,
+        publicId: row.public_id,
+      });
+      const first = establishments[0];
+      await saveRun(client, run.id, {
+        status: 'completed', step: 'entitlements', stepStatus: 'completed',
+        organizationId, establishmentId: first.establishmentId,
+      });
+      await client.query('COMMIT');
+      return {
+        status: 'completed',
+        organizationId,
+        establishmentId: first.establishmentId,
+        establishments,
+        modules: [...new Set(establishments.flatMap((house) => house.modules))],
+        reused: !inserted.rows[0],
+      };
     }
     const items = await client.query(
       `SELECT item_key, unit_cents FROM meu_backup_db.commercial_subscription_items WHERE subscription_id = $1`,
