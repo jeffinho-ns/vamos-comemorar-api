@@ -840,7 +840,7 @@ module.exports = (pool) => {
         return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
       }
 
-      if (!canReadEstablishment(req, rowsResult.rows[0].id_casa_evento)) {
+      if (!canReadEstablishment(req, rowsResult.rows[0].id_casa_evento, 'place')) {
         return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
       }
 
@@ -906,7 +906,7 @@ module.exports = (pool) => {
       if (existingBirthday.rows.length === 0) {
         return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, existingBirthday.rows[0].id_casa_evento, 'Reserva de aniversário não encontrada.')) {
+      if (!denyIfCannotReadEstablishment(req, res, existingBirthday.rows[0].id_casa_evento, 'Reserva de aniversário não encontrada.', 'place')) {
         return;
       }
 
@@ -1039,7 +1039,7 @@ module.exports = (pool) => {
       if (existing.rows.length === 0) {
         return res.status(404).json({ message: 'Reserva de aniversário não encontrada.' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].id_casa_evento, 'Reserva de aniversário não encontrada.')) {
+      if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].id_casa_evento, 'Reserva de aniversário não encontrada.', 'place')) {
         return;
       }
       const result = await pool.query('DELETE FROM birthday_reservations WHERE id = $1', [id]);

@@ -333,6 +333,7 @@ app.use('/api/me', require('./tenancy/meEntitlementsRouter')(pool));
 app.use('/api/org', require('./routes/orgTeam')(pool));
 app.use('/api/establishments', require('./routes/establishmentRules')(pool));
 app.use('/api/superadmin', require('./routes/superadmin')(pool));
+app.use('/api/superadmin', require('./routes/superadminCommercial')(pool));
 // Rotas de bloqueio de agenda de reservas de restaurante
 app.use('/api/restaurant-reservation-blocks', restaurantReservationBlocksRoutes(pool));
 // Configurações de funcionamento de reservas (semanal + exceções por data)

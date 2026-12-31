@@ -156,7 +156,7 @@ module.exports = (pool) => {
           error: 'Não é possível adicionar mesas a uma área padrão do sistema. Crie uma área própria do estabelecimento.',
         });
       }
-      if (!denyIfCannotReadEstablishment(req, res, area.establishment_id, 'Área não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, area.establishment_id, 'operational', 'Área não encontrada'))) {
         return;
       }
       // Evita duplicidade de número de mesa na mesma área.
@@ -205,7 +205,7 @@ module.exports = (pool) => {
           error: 'Esta é uma mesa padrão do sistema (compartilhada) e não pode ser editada.',
         });
       }
-      if (!denyIfCannotReadEstablishment(req, res, current.establishment_id, 'Mesa não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, current.establishment_id, 'operational', 'Mesa não encontrada'))) {
         return;
       }
 
@@ -250,7 +250,7 @@ module.exports = (pool) => {
           error: 'Esta é uma mesa padrão do sistema (compartilhada) e não pode ser excluída.',
         });
       }
-      if (!denyIfCannotReadEstablishment(req, res, current.establishment_id, 'Mesa não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, current.establishment_id, 'operational', 'Mesa não encontrada'))) {
         return;
       }
       await pool.query('DELETE FROM restaurant_tables WHERE id = $1', [id]);

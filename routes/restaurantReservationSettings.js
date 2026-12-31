@@ -72,7 +72,7 @@ module.exports = (pool) => {
         return res.status(400).json({ success: false, error: 'establishment_id é obrigatório' });
       }
 
-      if (!canReadEstablishment(req, establishmentId)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, establishmentId, 'operational'))) {
         return res.status(404).json({ success: false, error: 'Estabelecimento não encontrado' });
       }
 
@@ -160,7 +160,7 @@ module.exports = (pool) => {
       if (!Number.isFinite(establishmentId) || establishmentId <= 0) {
         return res.status(400).json({ success: false, error: 'establishment_id inválido' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, establishmentId, 'Estabelecimento não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentId, 'operational', 'Estabelecimento não encontrado'))) {
         return;
       }
 
@@ -213,7 +213,7 @@ module.exports = (pool) => {
       if (!Number.isFinite(establishmentId) || establishmentId <= 0 || !overrideDate) {
         return res.status(400).json({ success: false, error: 'establishment_id e override_date são obrigatórios' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, establishmentId, 'Estabelecimento não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentId, 'operational', 'Estabelecimento não encontrado'))) {
         return;
       }
 
@@ -249,7 +249,7 @@ module.exports = (pool) => {
       if (!Number.isFinite(establishmentId) || establishmentId <= 0) {
         return res.status(400).json({ success: false, error: 'establishment_id inválido' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, establishmentId, 'Estabelecimento não encontrado')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, establishmentId, 'operational', 'Estabelecimento não encontrado'))) {
         return;
       }
       const allow_capacity_override = !!req.body?.allow_capacity_override;
@@ -299,7 +299,7 @@ module.exports = (pool) => {
       if (existing.rows.length === 0) {
         return res.status(404).json({ success: false, error: 'Exceção não encontrada' });
       }
-      if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].establishment_id, 'Exceção não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existing.rows[0].establishment_id, 'operational', 'Exceção não encontrada'))) {
         return;
       }
       await pool.query('DELETE FROM restaurant_reservation_date_overrides WHERE id = $1', [id]);

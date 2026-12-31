@@ -362,7 +362,7 @@ router.post('/', async (req, res) => {
 
             const reserva = reservaRows.rows[0];
             const isOwner = Number(req.user.id) === Number(reserva.user_id);
-            if (!isOwner && (reserva.place_id == null || !canReadEstablishment(req, reserva.place_id))) {
+            if (!isOwner && (reserva.place_id == null || !canReadEstablishment(req, reserva.place_id, 'place'))) {
                 return res.status(404).json({ error: "Reserva não encontrada" });
             }
 
@@ -401,7 +401,7 @@ router.post('/', async (req, res) => {
                 return res.status(404).json({ error: "Reserva não encontrada" });
             }
             const isOwner = Number(req.user.id) === Number(existing.rows[0].user_id);
-            if (!isOwner && !denyIfCannotReadEstablishment(req, res, existing.rows[0].place_id, "Reserva não encontrada")) {
+            if (!isOwner && !denyIfCannotReadEstablishment(req, res, existing.rows[0].place_id, "Reserva não encontrada", 'place')) {
                 return;
             }
             await pool.query(
@@ -434,7 +434,7 @@ router.post('/', async (req, res) => {
             if (!existing.rows[0]) {
                 return res.status(404).json({ message: 'Reserva não encontrada.' });
             }
-            if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].place_id, 'Reserva não encontrada.')) {
+            if (!denyIfCannotReadEstablishment(req, res, existing.rows[0].place_id, 'Reserva não encontrada.', 'place')) {
                 return;
             }
             const result = await pool.query('UPDATE reservas SET status = $1 WHERE id = $2', [status, id]);

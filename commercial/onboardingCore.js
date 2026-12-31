@@ -46,6 +46,7 @@ async function contractedKeys(pool, accountId, organizationId) {
          ON si.subscription_id = r.subscription_id AND si.status = 'active'
        JOIN meu_backup_db.commercial_grants g
          ON g.organization_id = r.organization_id AND g.module_key = si.item_key AND g.is_enabled = TRUE
+        AND (g.establishment_id IS NULL OR g.establishment_id = r.establishment_id)
       WHERE r.account_id = $1 AND r.organization_id = $2 AND r.status = 'completed'`,
     [accountId, organizationId],
   );
@@ -60,7 +61,7 @@ async function ensureSteps(pool, accountId, owner, keys) {
         `INSERT INTO meu_backup_db.commercial_onboarding_steps
            (organization_id, establishment_id, account_id, flow_key, flow_version, step_key, status)
          VALUES ($1,$2,$3,$4,$5,$6,'pending')
-         ON CONFLICT (organization_id, flow_key, flow_version, step_key) DO NOTHING`,
+         ON CONFLICT DO NOTHING`,
         [owner.organization_id, owner.establishment_id, accountId, flowKey, FLOW_VERSION, stepKey],
       );
     }

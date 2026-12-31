@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { assertTransition } = require('./journeyState');
 const { priceSelection } = require('./quoteBuilder');
+const { priceDraft } = require('./draftPricing');
+const { readStoredSelection } = require('./draftSelection');
 const { reviewDraft } = require('./reviewDraft');
 const { assertPilotEmail, isFinancePortalEnabled } = require('./flags');
 const { financeForAccount } = require('./billingCore');
@@ -78,7 +80,7 @@ async function loadDraft(pool, publicId, secret) {
     );
     refuse(410, 'rascunho_expirado');
   }
-  draft.selection = Array.isArray(draft.selection) ? draft.selection : [];
+  draft.selection = readStoredSelection(draft.selection);
   return draft;
 }
 
@@ -381,6 +383,10 @@ async function portalSnapshot(pool, accountId) {
       };
     }
   }
+  const selection = draft.rows[0] ? draft.rows[0].selection : null;
+  const houses = selection && !Array.isArray(selection) && Array.isArray(selection.establishments)
+    ? selection.establishments
+    : [];
   return {
     account: account.rows[0],
     business: business.rows[0] || null,
@@ -388,6 +394,7 @@ async function portalSnapshot(pool, accountId) {
     checkout: checkout.rows[0] || null,
     quote: quote.rows[0] || null,
     billing,
+    houses,
     onboarding: await readOnboarding(pool, accountId),
     operationalAccess: await hasOperationalAccess(pool, accountId),
   };
@@ -424,6 +431,7 @@ module.exports = {
   lookupCep,
   reviewDraft,
   priceSelection,
+  priceDraft,
   portalSnapshot,
   changePassword,
   readSession,

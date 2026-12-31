@@ -239,7 +239,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!canReadEstablishment(req, waitlistResult.rows[0].establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, waitlistResult.rows[0].establishment_id, 'operational'))) {
         return res.status(404).json({
           success: false,
           error: 'Item não encontrado na lista de espera'
@@ -412,7 +412,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, existingEntryResult.rows[0].establishment_id, 'Item não encontrado na lista de espera')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingEntryResult.rows[0].establishment_id, 'operational', 'Item não encontrado na lista de espera'))) {
         return;
       }
       
@@ -524,7 +524,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, existingEntryResult.rows[0].establishment_id, 'Item não encontrado na lista de espera')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingEntryResult.rows[0].establishment_id, 'operational', 'Item não encontrado na lista de espera'))) {
         return;
       }
       
@@ -569,7 +569,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, existingEntryResult.rows[0].establishment_id, 'Item não encontrado na lista de espera')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingEntryResult.rows[0].establishment_id, 'operational', 'Item não encontrado na lista de espera'))) {
         return;
       }
       

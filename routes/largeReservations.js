@@ -187,7 +187,7 @@ module.exports = (pool) => {
           error: 'Reserva grande não encontrada'
         });
       }
-      if (!canReadEstablishment(req, result.rows[0].establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, result.rows[0].establishment_id, 'operational'))) {
         return res.status(404).json({
           success: false,
           error: 'Reserva grande não encontrada'
@@ -748,7 +748,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, existingResult.rows[0].establishment_id, 'Reserva grande não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingResult.rows[0].establishment_id, 'operational', 'Reserva grande não encontrada'))) {
         return;
       }
 
@@ -894,7 +894,7 @@ module.exports = (pool) => {
         });
       }
 
-      if (!denyIfCannotReadEstablishment(req, res, existingResult.rows[0].establishment_id, 'Reserva grande não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, existingResult.rows[0].establishment_id, 'operational', 'Reserva grande não encontrada'))) {
         return;
       }
 
@@ -1228,7 +1228,7 @@ module.exports = (pool) => {
 
       const reservation = reservationResult.rows[0];
 
-      if (!denyIfCannotReadEstablishment(req, res, reservation.establishment_id, 'Reserva grande não encontrada')) {
+      if (!(await require('../tenancy/reservationScope').denyIfCannotReadReservation(pool, req, res, reservation.establishment_id, 'operational', 'Reserva grande não encontrada'))) {
         return;
       }
 
@@ -1285,7 +1285,7 @@ module.exports = (pool) => {
       if (!reservationScope.rows[0]) {
         return res.status(404).json({ success: false, error: 'Reserva grande não encontrada' });
       }
-      if (!canReadEstablishment(req, reservationScope.rows[0].establishment_id)) {
+      if (!(await require('../tenancy/reservationScope').canReadReservationEstablishment(pool, req, reservationScope.rows[0].establishment_id, 'operational'))) {
         return res.status(404).json({ success: false, error: 'Reserva grande não encontrada' });
       }
 

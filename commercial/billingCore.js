@@ -2,7 +2,10 @@
 
 const crypto = require('crypto');
 const { assertPilotEmail, isNewSalesPaused } = require('./flags');
-const { priceSelection } = require('./quoteBuilder');
+const { priceDraft } = require('./draftPricing');
+const { readStoredSelection, isVersionedSelection } = require('./draftSelection');
+const { persistSubscriptionHouses } = require('./persistVersionedQuote');
+const { versionedCheckoutEnabled } = require('./versionedJourneyFlags');
 const { now } = require('./billingClock');
 const MockPaymentProvider = require('./mockPaymentProvider');
 const { MercadoPagoSubscriptionProvider, assertCheckoutReady } = require('./mercadoPagoSubscriptionProvider');
@@ -114,8 +117,9 @@ async function openCheckout(pool, input) {
       const quote = await latestQuote(client, draft.id);
       if (!quote) refuse(409, 'cotacao_ausente');
       if (new Date(quote.valid_until).getTime() < now().getTime()) refuse(409, 'cotacao_expirada');
-      const selection = Array.isArray(current.selection) ? current.selection : [];
-      const priced = await priceSelection(client, selection, quote.purpose === 'demonstration' ? 'demonstration' : 'contract');
+      const selection = readStoredSelection(current.selection);
+      if (isVersionedSelection(selection) && !versionedCheckoutEnabled()) refuse(409, 'checkout_versionado_indisponivel');
+      const priced = await priceDraft(client, selection, quote.purpose === 'demonstration' ? 'demonstration' : 'contract');
       if (priced.totalCents !== Number(quote.total_cents)) refuse(409, 'cotacao_desatualizada');
       const publicId = crypto.randomUUID();
       const externalReference = `saas:${publicId}`;
@@ -135,13 +139,17 @@ async function openCheckout(pool, input) {
          RETURNING id, public_id`,
         [crypto.randomUUID(), accountId, checkout.rows[0].id, priced.totalCents, currency, new Date(now().getTime() + 30 * 86400000)],
       );
-      for (const line of priced.lines) {
-        await client.query(
-          `INSERT INTO meu_backup_db.commercial_subscription_items
-             (subscription_id, item_key, unit_cents, quantity, status)
-           VALUES ($1,$2,$3,$4,'pending')`,
-          [subscription.rows[0].id, line.itemKey, line.unitCents, line.quantity || 1],
-        );
+      if (isVersionedSelection(selection)) {
+        await persistSubscriptionHouses(client, subscription.rows[0].id, priced);
+      } else {
+        for (const line of priced.lines) {
+          await client.query(
+            `INSERT INTO meu_backup_db.commercial_subscription_items
+               (subscription_id, item_key, unit_cents, quantity, status)
+             VALUES ($1,$2,$3,$4,'pending')`,
+            [subscription.rows[0].id, line.itemKey, line.unitCents, line.quantity || 1],
+          );
+        }
       }
       await client.query(
         `INSERT INTO meu_backup_db.commercial_invoices

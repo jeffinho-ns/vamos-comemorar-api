@@ -133,6 +133,8 @@ module.exports = function commercialPortal(pool) {
       mercadoPago: flags.isMercadoPagoActive(),
       financePortal: isFinancePortalEnabled(),
       provisioning: flags.isFlagOn('SAAS_SELF_SERVICE_PROVISIONING_ENABLED'),
+      versionedJourney: require('../commercial/versionedJourneyFlags').isVersionedJourneyEnabled(),
+      versionedCheckout: require('../commercial/versionedJourneyFlags').versionedCheckoutEnabled(),
     });
   });
 
@@ -155,7 +157,8 @@ module.exports = function commercialPortal(pool) {
     try {
       const { rows } = await pool.query(`SELECT DISTINCT ON (offer_key) offer_key, version, amount_cents, module_keys
         FROM meu_backup_db.commercial_offer_versions ORDER BY offer_key, version DESC`);
-      return res.json({ offers: rows, checkoutEnabled: false, billingUnit: 'establishment', setupCents: 0 });
+      const checkoutEnabled = require('../commercial/versionedJourneyFlags').versionedCheckoutEnabled();
+      return res.json({ offers: rows, checkoutEnabled, billingUnit: 'establishment', setupCents: 0 });
     } catch (error) { return next(error); }
   });
 
@@ -173,7 +176,9 @@ module.exports = function commercialPortal(pool) {
       }
       if (Object.keys(modulePrices).length !== Object.keys(MODULE_PRICES).length || Object.keys(packages).length !== Object.keys(PACKAGES).length) return res.status(503).json({error:'pricing_unavailable'});
       try {
-        return res.json(require('../commercial/pricingPreview').previewPricing(req.body || {}, {modulePrices, packages}));
+        const quoted = require('../commercial/pricingPreview').previewPricing(req.body || {}, {modulePrices, packages});
+        const checkoutEnabled = require('../commercial/versionedJourneyFlags').versionedCheckoutEnabled();
+        return res.json(require('../commercial/publicPreview').publicPricingPreview(quoted, checkoutEnabled));
       } catch (error) { return res.status(400).json({error:'invalid_pricing_selection'}); }
     } catch (error) { return next(error); }
   });
@@ -201,9 +206,11 @@ module.exports = function commercialPortal(pool) {
     try {
       const creds = draftCredentials(req);
       const draft = await journey.loadDraft(pool, req.params.publicId, creds.secret);
-      const keys = Array.isArray(req.body.keys) ? req.body.keys.map(String) : [];
-      await journey.saveSelection(pool, draft, keys);
-      res.json({ status: draft.status, selection: keys });
+      const { normalizeDraftSelection } = require('../commercial/draftSelection');
+      const { isVersionedJourneyEnabled } = require('../commercial/versionedJourneyFlags');
+      const selection = normalizeDraftSelection(req.body || {}, { versioned: isVersionedJourneyEnabled() });
+      await journey.saveSelection(pool, draft, selection);
+      res.json({ status: draft.status, selection });
     } catch (error) { next(error); }
   });
 
@@ -211,8 +218,12 @@ module.exports = function commercialPortal(pool) {
     try {
       const draft = await journey.loadDraft(pool, req.params.publicId, draftCredentials(req).secret);
       const mode = isCommercialDemoEnabled() ? 'demonstration' : 'contract';
-      const priced = await journey.priceSelection(pool, draft.selection, mode);
-      return res.json({ ...priced, ignoredClientTotal: req.body && req.body.totalCents, activatesModules: false });
+      const priced = await journey.priceDraft(pool, draft.selection, mode);
+      const checkoutEnabled = require('../commercial/versionedJourneyFlags').versionedCheckoutEnabled();
+      return res.json(require('../commercial/publicPreview').publicDraftPreview(priced, {
+        checkoutEnabled,
+        ignoredClientTotal: req.body && req.body.totalCents,
+      }));
     } catch (error) { return next(error); }
   });
 
@@ -273,6 +284,29 @@ module.exports = function commercialPortal(pool) {
   router.get('/me', account, async (req, res, next) => {
     try { res.json(await journey.portalSnapshot(pool, req.commercialAccountId)); }
     catch (error) { next(error); }
+  });
+
+  router.get('/me/usage', account, async (req, res, next) => {
+    try {
+      const policies = await pool.query(
+        `SELECT p.establishment_id, p.module_key, p.period, p.included_quantity, p.overage_amount_cents,
+                p.alert_threshold, p.hard_limit, p.unlimited, p.overage_billing_enabled
+           FROM meu_backup_db.commercial_usage_policies p
+           JOIN meu_backup_db.commercial_identity_links l ON l.organization_id = p.organization_id
+          WHERE l.account_id = $1
+          ORDER BY p.establishment_id, p.module_key`,
+        [req.commercialAccountId],
+      );
+      res.json({
+        policies: policies.rows,
+        overageBillingEnabled: false,
+        unlimited: false,
+        note: 'Franquias ainda sem quantidade definida. Cobrança de excedente desligada.',
+      });
+    } catch (error) {
+      if (error && error.code === '42P01') return res.json({ policies: [], overageBillingEnabled: false, unlimited: false });
+      return next(error);
+    }
   });
 
   router.post('/me/operational-session', account, async (req, res, next) => {

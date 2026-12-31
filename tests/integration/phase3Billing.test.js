@@ -99,6 +99,7 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
   delete process.env.SAAS_COMMERCIAL_NEW_SALES_PAUSED;
   delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED;
   delete process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST;
+  delete process.env.COMMERCIAL_PRICING_PREVIEW_ENABLED;
   process.env.JWT_SECRET = SECRET;
   for (const key of keys.slice(1)) process.env[key] = 'on';
   process.env.SAAS_COMMERCIAL_MP_SANDBOX_ENABLED = 'off';
@@ -115,6 +116,7 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     app.use('/api/commercial', commercialPortal(pool));
     server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const stamp = Date.now();
 
     process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST_ENABLED = 'on';
     process.env.SAAS_COMMERCIAL_PILOT_ALLOWLIST = 'fase3-piloto@example.test';
@@ -177,12 +179,12 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
     });
     assert.equal(badSig.status, 401);
 
-    const signed = signMock('evt-ok');
+    const signed = signMock(`evt-ok-${stamp}`);
     const paid = await request(server, {
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': signed.signature, 'x-request-id': signed.requestId },
       body: {
-        dataId: 'evt-ok', eventId: 'evt-ok', paymentId: 'pay-ok', sequence: 2,
+        dataId: `evt-ok-${stamp}`, eventId: `evt-ok-${stamp}`, paymentId: `pay-ok-${stamp}`, sequence: 2,
         externalReference: checkout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000, currency: 'BRL',
       },
     });
@@ -191,17 +193,17 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': signed.signature, 'x-request-id': signed.requestId },
       body: {
-        dataId: 'evt-ok', eventId: 'evt-ok', paymentId: 'pay-ok-2', sequence: 2,
+        dataId: `evt-ok-${stamp}`, eventId: `evt-ok-${stamp}`, paymentId: `pay-ok-${stamp}-2`, sequence: 2,
         externalReference: checkout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000,
       },
     });
     assert.equal(duplicate.json.duplicate, true);
-    const late = signMock('evt-late');
+    const late = signMock(`evt-late-${stamp}`);
     const outOfOrder = await request(server, {
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': late.signature, 'x-request-id': late.requestId },
       body: {
-        dataId: 'evt-late', eventId: 'evt-late', paymentId: 'pay-late', sequence: 1,
+        dataId: `evt-late-${stamp}`, eventId: `evt-late-${stamp}`, paymentId: `pay-late-${stamp}`, sequence: 1,
         externalReference: checkout.json.checkout.external_reference, paymentStatus: 'pending', amountCents: 60000,
       },
     });
@@ -220,7 +222,7 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': signed.signature, 'x-request-id': signed.requestId },
       body: {
-        dataId: 'evt-ok', eventId: 'evt-ok', paymentId: 'pay-ok-paused', sequence: 2,
+        dataId: `evt-ok-${stamp}`, eventId: `evt-ok-${stamp}`, paymentId: `pay-ok-${stamp}-paused`, sequence: 2,
         externalReference: checkout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000,
       },
     });
@@ -259,23 +261,23 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
       method: 'POST', path: `/api/commercial/drafts/${pendingUser.draft.json.public_id}/checkout`,
       headers: pendingUser.headers, token: pendingUser.token, body: { totalCents: 999 },
     });
-    const pendingSig = signMock('evt-pending');
+    const pendingSig = signMock(`evt-pending-${stamp}`);
     await request(server, {
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': pendingSig.signature, 'x-request-id': pendingSig.requestId },
       body: {
-        dataId: 'evt-pending', eventId: 'evt-pending', paymentId: 'pay-pending', sequence: 1,
+        dataId: `evt-pending-${stamp}`, eventId: `evt-pending-${stamp}`, paymentId: `pay-pending-${stamp}`, sequence: 1,
         externalReference: pendingCheckout.json.checkout.external_reference, paymentStatus: 'pending', amountCents: 60000,
       },
     });
     const pendingDraft = await pool.query(`SELECT status FROM meu_backup_db.commercial_drafts WHERE public_id = $1`, [pendingUser.draft.json.public_id]);
     assert.equal(pendingDraft.rows[0].status, 'awaiting_checkout');
-    const upgradeSig = signMock('evt-upgrade');
+    const upgradeSig = signMock(`evt-upgrade-${stamp}`);
     const upgraded = await request(server, {
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': upgradeSig.signature, 'x-request-id': upgradeSig.requestId },
       body: {
-        dataId: 'evt-upgrade', eventId: 'evt-upgrade', paymentId: 'pay-pending', sequence: 2,
+        dataId: `evt-upgrade-${stamp}`, eventId: `evt-upgrade-${stamp}`, paymentId: `pay-pending-${stamp}`, sequence: 2,
         externalReference: pendingCheckout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000, currency: 'BRL',
       },
     });
@@ -287,28 +289,28 @@ test('billing simulado confirma só por evento e não provisiona', async (t) => 
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': upgradeSig.signature, 'x-request-id': upgradeSig.requestId },
       body: {
-        dataId: 'evt-upgrade', eventId: 'evt-upgrade', paymentId: 'pay-pending', sequence: 2,
+        dataId: `evt-upgrade-${stamp}`, eventId: `evt-upgrade-${stamp}`, paymentId: `pay-pending-${stamp}`, sequence: 2,
         externalReference: pendingCheckout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 60000, currency: 'BRL',
       },
     });
     assert.equal(replay.json.duplicate, true);
 
-    const divergeSig = signMock('evt-div');
+    const divergeSig = signMock(`evt-div-${stamp}`);
     const diverged = await request(server, {
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': divergeSig.signature, 'x-request-id': divergeSig.requestId },
       body: {
-        dataId: 'evt-div', eventId: 'evt-div', paymentId: 'pay-div', sequence: 2,
+        dataId: `evt-div-${stamp}`, eventId: `evt-div-${stamp}`, paymentId: `pay-div-${stamp}`, sequence: 2,
         externalReference: pendingCheckout.json.checkout.external_reference, paymentStatus: 'approved', amountCents: 1,
       },
     });
     assert.equal(diverged.json.diverged, true);
-    const ticketSig = signMock('evt-ticket');
+    const ticketSig = signMock(`evt-ticket-${stamp}`);
     const ignored = await request(server, {
       method: 'POST', path: '/api/commercial/webhooks/mock',
       headers: { 'x-signature': ticketSig.signature, 'x-request-id': ticketSig.requestId },
       body: {
-        dataId: 'evt-ticket', eventId: 'evt-ticket', paymentId: 'pay-ticket',
+        dataId: `evt-ticket-${stamp}`, eventId: `evt-ticket-${stamp}`, paymentId: `pay-ticket-${stamp}`,
         externalReference: 'order:99', paymentStatus: 'approved', amountCents: 60000,
       },
     });
